@@ -12,6 +12,8 @@ const schema = z
       .default('info'),
     /** PostgreSQL connection string. Required in production; a local-dev default is used otherwise. */
     DATABASE_URL: z.string().min(1).optional(),
+    /** Comma-separated browser origins allowed to open realtime sockets. */
+    ALLOWED_ORIGINS: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   })
   .transform((env, ctx) => {

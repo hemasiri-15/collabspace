@@ -9,30 +9,38 @@ A real-time collaborative whiteboard built as a full-stack TypeScript monorepo.
 
 ## What works today
 
-| Area                                                                                            | State                                                |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Infinite canvas: pan, zoom-at-cursor, pinch, fit-to-screen, DPR-aware, viewport culling         | Working                                              |
-| Tools: select, hand, rectangle, ellipse, line, arrow, pen (freehand), text, sticky note         | Working                                              |
-| Selection, move, resize, nudge, delete, duplicate, z-order, inspector                           | Working                                              |
-| Text and sticky-note editing                                                                    | Working                                              |
-| Undo / redo of your own edits (one step per gesture)                                            | Working (history is per session, reset on load)      |
-| Export as SVG and JSON                                                                          | Working                                              |
-| PostgreSQL persistence with versioned SQL migrations                                            | Working                                              |
-| REST API `/api/v1`: create, list (paginated), load, rename, save document, delete               | Working                                              |
-| Dashboard on real data: loading / empty / error states, create, rename, delete                  | Working                                              |
-| Autosave: debounced, serialised, retry with backoff, visible Saved / Saving / Failed            | Working                                              |
-| Optimistic concurrency (revision check) on saves, with a "keep mine / load saved" choice        | Working (single-editor semantics)                    |
-| `/healthz` (liveness) and `/readyz` (database reachable and schema current)                     | Working                                              |
-| Board document (Yjs) with per-field merge, validation, per-client undo                          | Working, unit-tested; not yet connected to a network |
-| Multiplayer, presence, auth, permissions, snapshots/history, Docker image, CI, Playwright suite | **Not started** (see roadmap)                        |
+| Area                                                                                          | State                                           |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Infinite canvas: pan, zoom-at-cursor, pinch, fit-to-screen, DPR-aware, viewport culling       | Working                                         |
+| Tools: select, hand, rectangle, ellipse, line, arrow, pen (freehand), text, sticky note       | Working                                         |
+| Selection, move, resize, nudge, delete, duplicate, z-order, inspector                         | Working                                         |
+| Text and sticky-note editing                                                                  | Working                                         |
+| Undo / redo of your own edits (one step per gesture)                                          | Working (history is per session, reset on load) |
+| Export as SVG and JSON                                                                        | Working                                         |
+| PostgreSQL persistence with versioned SQL migrations                                          | Working                                         |
+| REST API `/api/v1`: create, list (paginated), load, rename, save document, delete             | Working                                         |
+| Dashboard on real data: loading / empty / error states, create, rename, delete                | Working                                         |
+| Real-time multiplayer: shared board URL, live sync of all edits, per-user undo                | Working (two-browser tested)                    |
+| Presence: avatars, participant count, live cursors and selections                             | Working                                         |
+| Connection status: Saved / Saving / Reconnecting · edits waiting / Offline / Denied / Deleted | Working; "Saved" means committed to PostgreSQL  |
+| Reconnect, refresh and server-restart recovery; offline edits merge on return                 | Working (tab must stay open while offline)      |
+| REST saves merge into the live document (never overwrite)                                     | Working                                         |
+| `/healthz` (liveness) and `/readyz` (database reachable and schema current)                   | Working                                         |
+| Board document (Yjs) with per-field merge, validation, per-client undo                        | Working                                         |
+| Accounts, real permissions, snapshots/history, Docker image, CI, committed Playwright suite   | **Not started** (see roadmap)                   |
 
 ### Known limitations
 
-- **Single editor.** Two tabs editing the same board do not merge: the second tab to save gets a
-  conflict prompt and must choose "Keep my version" (overwrites) or "Load saved version" (discards
-  its edits). Real-time merging arrives with the sync stage.
-- **No authentication or access control.** Anyone who can reach the API can read, change and
-  delete every board. Do not expose it publicly.
+- **No accounts, so no real access control.** Anyone who can reach the server and knows a board
+  URL can read and edit it. Display names are labels, not identities. The server has an
+  `Authorizer` seam (`apps/server/src/realtime/authz.ts`) where real checks attach; until then use
+  it on a trusted network only. Origin checking limits which _websites_ can connect, not which people.
+- **Single server process.** Live rooms are in memory; there is no Redis adapter, so running two
+  server instances would split a board's room. Restarting the server is safe (clients rejoin and
+  re-send), but is not "zero downtime".
+- **Offline edits live in the open tab.** They merge when the connection returns, but are lost if
+  the tab is closed or reloaded while still offline (nothing is stored in IndexedDB yet). The
+  browser warns before leaving with unconfirmed edits.
 - **Dashboard thumbnails are placeholders** derived from the board id, not a rendering of the
   board (the list API deliberately returns no document content).
 - **Saves send the whole document** (Yjs full state), at most about once per second of
@@ -128,7 +136,7 @@ Errors are always `{ "error": { "code", "message", "details?" } }` with no SQL, 
 credentials. Requests are validated with the zod schemas in `packages/shared/src/api.ts`; SQL is
 parameterised; documents are capped at 4 MiB and 20,000 objects. See
 [docs/architecture.md](docs/architecture.md#persistence-stage-3) for the document format,
-autosave algorithm and concurrency model.
+document format and concurrency model (live collaboration: [Stage 4](docs/architecture.md#realtime-collaboration-stage-4)).
 
 **Project kinds.** Every board has a `kind` (only `whiteboard` today) and a content schema
 version, so presentations and multi-page designs can be added later as separate document models
@@ -152,7 +160,7 @@ pnpm db:reset       # DESTRUCTIVE local reset, asks first
 ## Repository layout
 
 ```
-apps/web                 React + Vite client (canvas engine, editor controller, API client, autosave, UI)
+apps/web                 React + Vite client (canvas engine, editor controller, API client, realtime client, UI)
 apps/server              Express API: boards REST, PostgreSQL repository, migrations, health checks
 apps/server/migrations   Versioned SQL migrations
 packages/shared          Zod schemas and types: board objects and the REST contract
@@ -166,28 +174,71 @@ docker-compose.yml       Local PostgreSQL for development
 Every category of state has exactly one owner. Details and rationale are in
 [docs/architecture.md](docs/architecture.md).
 
-| State                                                | Owner                                                         |
-| ---------------------------------------------------- | ------------------------------------------------------------- |
-| Durable board content and metadata                   | PostgreSQL (`boards`, `board_documents`), via the REST API    |
-| Board objects while editing                          | `BoardDoc` / Yjs document, the only writer in the browser     |
-| Save status, revision, retry timers                  | `AutosaveController` (the only code that writes the doc back) |
-| Selection and the object being text-edited           | `EditorSession` (local, ephemeral)                            |
-| Gesture previews (drag, resize, new shape)           | `EditorController` (nothing is written until pointer-up)      |
-| Camera (pan/zoom), pointer gestures, animation frame | `ViewportStore` and refs, outside React                       |
-| Active tool, dialogs                                 | Redux Toolkit                                                 |
-| Theme                                                | React Context                                                 |
-| Cursors, presence (later)                            | Ephemeral awareness, never persisted                          |
+| State                                                | Owner                                                      |
+| ---------------------------------------------------- | ---------------------------------------------------------- |
+| Durable board content and metadata                   | PostgreSQL (`boards`, `board_documents`), via the REST API |
+| Board objects while editing                          | `BoardDoc` / Yjs document, the only writer in the browser  |
+| Connection and save status, presence                 | `CollabClient` (the only code that writes the doc back)    |
+| Selection and the object being text-edited           | `EditorSession` (local, ephemeral)                         |
+| Gesture previews (drag, resize, new shape)           | `EditorController` (nothing is written until pointer-up)   |
+| Camera (pan/zoom), pointer gestures, animation frame | `ViewportStore` and refs, outside React                    |
+| Active tool, dialogs                                 | Redux Toolkit                                              |
+| Theme                                                | React Context                                              |
+| Cursors, presence (later)                            | Ephemeral awareness, never persisted                       |
 
 Board content is deliberately **not** in Redux, Context or local storage: the server copy is the
 durable one, the `BoardDoc` is its in-memory working copy.
+
+## Real-time collaboration (Stage 4)
+
+Start everything as usual (`pnpm dev`, which runs the web app on 5173 and the API + realtime
+server on 4000; the Vite dev server proxies `/socket.io`). Then:
+
+1. Open `http://localhost:5173`, create a board, click **Share → Copy link**.
+2. Open that link in a second browser window (a private window gives you a second "person").
+3. Draw in one window; it appears in the other. Move the mouse to see the other cursor.
+
+Production-style: `pnpm build`, run the server (`pnpm --filter @collabspace/server start`) and serve
+`apps/web/dist` behind a reverse proxy that forwards `/api` and `/socket.io` (with WebSocket
+upgrade) to the server. Set `ALLOWED_ORIGINS` to the exact browser origin(s).
+
+### Manual acceptance test (two browsers)
+
+| #   | Step                                                            | Expected                                                           |
+| --- | --------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 1   | A creates a board, copies the share link, B opens it            | Both show 2 participants, distinct avatar colours                  |
+| 2   | A draws a rectangle                                             | B sees it within a moment; A's pill goes Saving… → Saved           |
+| 3   | A and B draw at the same time                                   | Both end with all objects, identical on both screens               |
+| 4   | A moves / resizes / edits text / deletes                        | Each change appears on B                                           |
+| 5   | A presses Undo                                                  | Only A's last change reverts, on both screens                      |
+| 6   | Move the mouse in A                                             | B shows A's named cursor; selecting an object shows A's outline    |
+| 7   | B goes offline (DevTools → Network → Offline) and keeps drawing | B shows "Reconnecting · edits waiting", never "Saved"              |
+| 8   | B comes back online                                             | B's edits appear for A; B ends at Saved                            |
+| 9   | Reload B                                                        | Board is restored from PostgreSQL                                  |
+| 10  | Stop and restart the server                                     | Both show Reconnecting, then recover; nothing acknowledged is lost |
+| 11  | A second board open in a third window                           | Edits in the first board never appear in it                        |
+| 12  | Close A's tab                                                   | B's participant count drops and A's cursor disappears              |
+
+Not covered by this checklist (known gaps): closing B's tab while still offline loses B's offline
+edits; there is no authentication, so step 1 works for anyone with the URL; only Chromium has been
+exercised.
+
+### Performance notes
+
+No throughput or latency figures are published. What the design does to stay cheap: cursor events
+are throttled (50 ms) and volatile (dropped, never queued); selection is debounced (80 ms);
+remote cursors are DOM elements, so cursor traffic never redraws the canvas; document updates are
+incremental Yjs deltas, not full documents; database writes are debounced and single-flight. To
+measure it yourself, count `board:update` bytes in the browser's WebSocket inspector while
+drawing. A reproducible benchmark is planned for a later stage.
 
 ## Roadmap
 
 1. ~~Stage 1~~ — scaffold, tooling, canvas viewer, health checks (done)
 2. ~~Stage 2~~ — selection, drawing tools, move/resize, text editing, undo/redo, export (done)
 3. ~~Stage 3~~ — PostgreSQL, migrations, REST API, autosave, dashboard on real data (done)
-4. Stage 4 — auth, Socket.IO rooms, Yjs sync, presence, multiplayer
-5. Stage 5 — incremental persistence, snapshots, offline recovery, reconnection
+4. ~~Stage 4~~ — Socket.IO rooms, Yjs sync, presence, reconnection, live persistence (done; accounts not included)
+5. Stage 5 — accounts/auth, incremental persistence, snapshots, durable offline storage
 6. Stage 6 — roles and permissions, Collaboration Inspector
 7. Stage 7 — integration + Playwright multi-user tests, reproducible benchmarks
 8. Stage 8 — Architecture Studio, version history UI, brainstorming features

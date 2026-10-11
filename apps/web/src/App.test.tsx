@@ -2,10 +2,12 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NewBoardObject } from '@collabspace/shared';
 import { BoardsApiProvider } from './api/BoardsApiContext';
+import { RealtimeProvider } from './collab/RealtimeContext';
 import { FakeBoardsApi } from './testing/fakeBoardsApi';
+import { FakeRealtimeHub } from './testing/fakeRealtime';
 import { App } from './App';
 import { SAMPLE_BOARDS } from './board/sampleBoards';
 import { TOOLS } from './board/tools';
@@ -25,8 +27,11 @@ const rectangle = (): NewBoardObject => ({
 });
 
 let api: FakeBoardsApi;
+let hub: FakeRealtimeHub;
 beforeEach(() => {
   api = new FakeBoardsApi();
+  hub = new FakeRealtimeHub(api);
+  localStorage.clear();
 });
 
 function renderAt(path: string) {
@@ -35,9 +40,11 @@ function renderAt(path: string) {
     <Provider store={store}>
       <ThemeProvider>
         <BoardsApiProvider api={api}>
-          <MemoryRouter initialEntries={[path]}>
-            <App />
-          </MemoryRouter>
+          <RealtimeProvider createSocket={hub.createSocket}>
+            <MemoryRouter initialEntries={[path]}>
+              <App />
+            </MemoryRouter>
+          </RealtimeProvider>
         </BoardsApiProvider>
       </ThemeProvider>
     </Provider>,
@@ -164,7 +171,7 @@ describe('board page: loading and persistence', () => {
     renderAt(`/board/${board.id}`);
     expect(screen.getByRole('status')).toHaveTextContent(/loading board/i);
     expect(await screen.findByRole('heading', { name: 'Welcome tour' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/saved/i);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
     expect(
       screen.getByRole('img', { name: new RegExp(`${board.objectCount} objects`) }),
     ).toBeInTheDocument();
@@ -185,56 +192,59 @@ describe('board page: loading and persistence', () => {
     expect(await screen.findByRole('heading', { name: 'Roadmap' })).toBeInTheDocument();
   });
 
-  it('autosaves an edit to the server and only then says Saved', async () => {
+  it('sends an edit over the live connection and says Saved only once it is durable', async () => {
     const { board } = await openWelcome();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
+    hub.holdPersist = true; // the database is "unavailable": changes are applied but not committed
     await userEvent.keyboard('{Control>}a{/Control}{Delete}');
-    expect(screen.getByRole('status')).toHaveTextContent(/unsaved changes|saving/i);
-    expect(api.saves).toBe(0); // debounced, nothing sent yet
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/saving/i));
+    expect(screen.getByText(/a blank canvas/i)).toBeInTheDocument();
+    expect(api.docOf(board.id).size).toBeGreaterThan(0); // nothing durable yet
+    hub.releasePersist();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
+    expect(api.docOf(board.id).size).toBe(0);
+  });
+
+  it('keeps edits made offline, shows them as waiting, and sends them on reconnect', async () => {
+    const { board } = await openWelcome();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
+    hub.setOffline(true);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/reconnecting/i));
+    await userEvent.keyboard('{Control>}a{/Control}{Delete}');
+    expect(screen.getByRole('status')).toHaveTextContent(/edits waiting/i);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/^Saved/);
+    expect(screen.getByText(/a blank canvas/i)).toBeInTheDocument();
+    expect(api.docOf(board.id).size).toBeGreaterThan(0);
+    hub.setOffline(false);
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/), {
       timeout: 4000,
     });
-    expect(api.saves).toBe(1);
-    expect(api.rows.get(board.id)!.summary).toMatchObject({ revision: 1, objectCount: 0 });
     expect(api.docOf(board.id).size).toBe(0);
   });
 
-  it('keeps edits and shows a retry state when the server goes away mid-session', async () => {
-    const { board } = await openWelcome();
-    api.offline = true;
-    await userEvent.keyboard('{Control>}a{/Control}{Delete}');
-    await waitFor(
-      () => expect(screen.getByRole('status')).toHaveTextContent(/not saved · retrying/i),
-      {
-        timeout: 4000,
-      },
-    );
-    expect(screen.getByText(/a blank canvas/i)).toBeInTheDocument(); // the edit is still there
-    api.offline = false;
-    await userEvent.click(screen.getByRole('button', { name: 'Retry now' }));
+  it('shows a delayed state when the server cannot reach its database', async () => {
+    await openWelcome();
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
-    expect(api.docOf(board.id).size).toBe(0);
-  });
-
-  it('offers a choice when the board was changed elsewhere', async () => {
-    const { board } = await openWelcome();
-    // Someone else saves first.
-    const row = api.rows.get(board.id)!;
-    row.summary = { ...row.summary, revision: 5 };
+    hub.holdPersist = true;
     await userEvent.keyboard('{Control>}a{/Control}{Delete}');
-    expect(
-      await screen.findByText(/changed somewhere else/i, {}, { timeout: 4000 }),
-    ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Keep my version' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
-    expect(api.rows.get(board.id)!.summary.revision).toBe(6);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/saving/i));
+    expect(screen.getByRole('status')).not.toHaveTextContent(/^Saved/);
   });
 
   it('tells the user when the board was deleted elsewhere', async () => {
     const { board } = await openWelcome();
-    api.rows.delete(board.id);
-    await userEvent.keyboard('{Control>}a{/Control}{Delete}');
-    expect(await screen.findByText(/no longer exists/i, {}, { timeout: 4000 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
+    hub.deleteBoard(board.id);
+    expect(await screen.findByText(/this board was deleted/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Go to boards' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/board deleted/i);
+  });
+
+  it('explains when access to the board is denied', async () => {
+    hub.denyJoin = true;
+    await openWelcome();
+    expect(await screen.findByText(/do not have access/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/no access/i);
   });
 
   it('renames the board from the top bar using the server answer', async () => {
@@ -383,5 +393,55 @@ describe('export menu', () => {
     await userEvent.click(screen.getByRole('button', { name: /export/i }));
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+});
+
+describe('collaboration UI', () => {
+  it('shows who is here and removes people when they leave', async () => {
+    const { board } = await openWelcome();
+    const group = await screen.findByRole('group', { name: /1 person here/i });
+    expect(within(group).getByTestId('participant-count')).toHaveTextContent('1');
+    const peer = hub.addPeer(board.id, 'Priya');
+    const both = await screen.findByRole('group', { name: /2 people here: .*\(you\), Priya/i });
+    expect(within(both).getByTestId('participant-count')).toHaveTextContent('2');
+    peer.leave();
+    expect(await screen.findByRole('group', { name: /1 person here/i })).toBeInTheDocument();
+  });
+
+  it("applies a peer's edit and draws their cursor, which disappears when they leave", async () => {
+    const { board } = await openWelcome();
+    await screen.findByRole('group', { name: /1 person here/i });
+    const peer = hub.addPeer(board.id, 'Priya');
+    await screen.findByRole('group', { name: /2 people here/i });
+    peer.edit((d) => d.add({ ...rectangle(), x: 900, y: 900 }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('img', { name: new RegExp(`${board.objectCount + 1} objects`) }),
+      ).toBeInTheDocument(),
+    );
+    peer.cursor(10, 20);
+    expect(await screen.findByTestId('remote-cursor')).toHaveTextContent('Priya');
+    peer.leave();
+    await waitFor(() => expect(screen.queryByTestId('remote-cursor')).not.toBeInTheDocument());
+  });
+
+  it('shares the real board URL and copies it', async () => {
+    const { board } = await openWelcome();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    const input = screen.getByLabelText('Board link') as HTMLInputElement;
+    expect(input.value).toBe(`${window.location.origin}/board/${board.id}`);
+    await userEvent.click(screen.getByRole('button', { name: /copy link/i }));
+    expect(writeText).toHaveBeenCalledWith(input.value);
+    expect(await screen.findByText('Link copied.')).toBeInTheDocument();
+  });
+
+  it('remembers the display name used in presence', async () => {
+    await openWelcome();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    const name = screen.getByLabelText('Your name in this board');
+    await userEvent.type(name, 'Hema');
+    expect(localStorage.getItem('collabspace.displayName')).toBe('Hema');
   });
 });

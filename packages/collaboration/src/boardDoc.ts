@@ -11,6 +11,8 @@ import {
 export const LOCAL_ORIGIN = 'local-edit';
 /** Transaction origin for updates received from the network or storage. */
 export const REMOTE_ORIGIN = 'remote';
+/** Transaction origin for server-side clean-up of invalid content. */
+export const REPAIR_ORIGIN = 'repair';
 
 type ObjectMap = Y.Map<unknown>;
 
@@ -163,6 +165,20 @@ export class BoardDoc {
     this.localChange(() => {
       for (const id of existing) this.objects.delete(id);
     });
+  }
+
+  /**
+   * Remove objects whose stored data fails validation and return their ids. Used by the server
+   * so malformed content from an untrusted client is deleted for everyone (as a normal CRDT
+   * delete) instead of lingering. Not undoable: it uses the `repair` origin.
+   */
+  purgeInvalid(): string[] {
+    const bad = [...this.invalidIds];
+    if (bad.length === 0) return bad;
+    this.doc.transact(() => {
+      for (const id of bad) this.objects.delete(id);
+    }, REPAIR_ORIGIN);
+    return bad;
   }
 
   bringToFront(ids: readonly string[]): void {

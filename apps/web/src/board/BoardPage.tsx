@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { BoardDoc } from '@collabspace/collaboration';
+import { CollabClient, type BoardDoc } from '@collabspace/collaboration';
 import type { BoardObject, BoardSummary } from '@collabspace/shared';
 import { useBoardsApi } from '../api/BoardsApiContext';
-import { AutosaveController } from '../persistence/autosave';
+import { loadDisplayName, useSocketFactory } from '../collab/RealtimeContext';
+import { useCollabSnapshot } from '../collab/useCollab';
+import { Participants, ShareMenu, SyncStatus } from '../components/CollabBar';
+import { RemoteCursors } from '../components/RemoteCursors';
+import { screenToWorld } from '../canvas/viewport';
 import { useBoardLoader } from '../persistence/useBoardLoader';
 import { describeError } from '../persistence/useBoards';
 import { EditableTitle } from '../components/EditableTitle';
-import { SaveStatus } from '../components/SaveStatus';
 import { BrandMark } from '../components/BrandMark';
 import { ExportMenu } from '../components/ExportMenu';
 import { icons } from '../components/icons';
@@ -73,20 +76,12 @@ export function BoardPage() {
         />
       );
     case 'ready':
-      // Keyed so a different board (or a reload) gets a fresh camera, controller and autosave.
-      return <Editor key={state.board.id} board={state.board} doc={state.doc} onReload={reload} />;
+      // Keyed so a different board (or a reload) gets a fresh camera, controller and live connection.
+      return <Editor key={state.board.id} board={state.board} doc={state.doc} />;
   }
 }
 
-function Editor({
-  board,
-  doc,
-  onReload,
-}: {
-  board: BoardSummary;
-  doc: BoardDoc;
-  onReload: () => void;
-}) {
+function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dispatch = useAppDispatch();
   const api = useBoardsApi();
@@ -100,32 +95,34 @@ function Editor({
   const [title, setTitle] = useState(board.title);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Durable state lives on the server; `doc` is its in-memory Yjs form, and the autosave
-  // controller is the only thing that writes it back. Created once per loaded board.
-  const [autosave] = useState(
-    () => new AutosaveController({ doc, boardId: board.id, revision: board.revision, api }),
+  // The live connection is the only thing that writes the document to the server.
+  const createSocket = useSocketFactory();
+  const [collab] = useState(
+    () =>
+      new CollabClient({
+        doc,
+        boardId: board.id,
+        socket: createSocket(),
+        displayName: loadDisplayName(),
+      }),
   );
   useEffect(() => {
-    autosave.start();
-    return () => autosave.stop(); // unsaved edits get a final best-effort save
-  }, [autosave]);
-  const save = useSyncExternalStore(autosave.subscribe, autosave.getSnapshot);
+    collab.start();
+    return () => collab.stop();
+  }, [collab]);
+  const live = useCollabSnapshot(collab);
+  useEffect(() => {
+    if (live.title) setTitle(live.title); // remote renames
+  }, [live.title]);
 
-  // Warn before closing the tab with unconfirmed edits; flush when the tab is hidden.
+  // Warn before closing the tab while edits are not yet confirmed durable.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (autosave.hasUnsavedChanges) e.preventDefault();
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') void autosave.flush();
+      if (collab.hasUnsavedChanges) e.preventDefault();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [autosave]);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [collab]);
 
   const rename = async (next: string) => {
     setNotice(null);
@@ -174,6 +171,17 @@ function Editor({
     [doc, session, version],
   );
 
+  useEffect(() => {
+    const push = () => collab.setSelection(controller.session.getSnapshot().selectedIds);
+    return controller.session.subscribe(push);
+  }, [collab, controller]);
+
+  const onStagePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const w = screenToWorld(store.get(), { x: e.clientX - r.left, y: e.clientY - r.top });
+    collab.setCursor(w);
+  };
+
   const exportSvg = () =>
     downloadText(
       `${slugify(title)}.svg`,
@@ -195,7 +203,7 @@ function Editor({
         </Link>
         <BrandMark size={24} />
         <EditableTitle title={title} onRename={rename} />
-        <SaveStatus controller={autosave} />
+        <SyncStatus collab={collab} />
         <div className="topbar-spacer" />
         <button
           type="button"
@@ -217,6 +225,7 @@ function Editor({
         >
           {icons.redo}
         </button>
+        <Participants collab={collab} />
         <ExportMenu onExportSvg={exportSvg} onExportJson={exportJson} />
         <button
           type="button"
@@ -228,6 +237,7 @@ function Editor({
           {icons.keyboard}
         </button>
         <ThemeToggle />
+        <ShareMenu boardId={board.id} />
       </header>
 
       {notice && (
@@ -238,38 +248,40 @@ function Editor({
           </button>
         </div>
       )}
-      {save.status === 'conflict' && (
+      {(live.connection === 'deleted' || live.connection === 'not-found') && (
         <div className="banner banner-error" role="alert">
-          <span>{save.message}</span>
-          <button type="button" className="btn btn-sm" onClick={() => void autosave.keepMine()}>
-            Keep my version
-          </button>
-          <button type="button" className="btn btn-sm" onClick={onReload}>
-            Load saved version
-          </button>
-        </div>
-      )}
-      {save.status === 'deleted' && (
-        <div className="banner banner-error" role="alert">
-          <span>{save.message} You can still export your work from the Export menu.</span>
+          <span>
+            {live.message ?? 'This board was deleted.'} You can still export your work from the
+            Export menu.
+          </span>
           <Link to="/" className="btn btn-sm">
             Go to boards
           </Link>
         </div>
       )}
-      {save.status === 'failed' && (
+      {live.connection === 'denied' && (
         <div className="banner banner-error" role="alert">
-          <span>The server rejected this board: {save.message}</span>
+          <span>{live.message ?? "You don't have access to edit this board."}</span>
+        </div>
+      )}
+      {live.connection === 'error' && (
+        <div className="banner banner-error" role="alert">
+          <span>{live.message ?? 'The live connection to this board failed.'}</span>
         </div>
       )}
 
-      <main className="stage">
+      <main
+        className="stage"
+        onPointerMove={onStagePointerMove}
+        onPointerLeave={() => collab.setCursor(null)}
+      >
         <canvas
           ref={canvasRef}
           className="board-canvas"
           role="img"
           aria-label={`${title} board canvas with ${doc.size} objects`}
         />
+        <RemoteCursors collab={collab} store={store} doc={doc} />
         <ToolRail active={tool} onSelect={(t) => dispatch(toolSelected(t))} />
         <ZoomControls store={store} onFit={fit} />
         <TextEditorOverlay controller={controller} store={store} ink={palette.ink} />

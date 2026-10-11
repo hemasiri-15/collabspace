@@ -188,31 +188,13 @@ Zero rows updated means either the board is gone (`404`) or someone saved first
 (`409 revision_conflict` + `currentRevision`). The row is never silently overwritten. Tests run
 concurrent saves from the same revision and assert exactly one wins.
 
-This is **optimistic concurrency for a single editor, not collaboration**. Two tabs do not merge;
+Since Stage 4 the live realtime path is the normal write path and REST saves _merge_ instead of
+replacing (below). The revision check described here still protects clients that use REST alone.
+
+Originally this was **optimistic concurrency for a single editor, not collaboration**. Two tabs do not merge;
 the loser is asked to "keep mine" (rebase onto the current revision and overwrite) or "load saved".
 When Yjs sync arrives, the server will merge updates into the document itself and the revision
 becomes a persistence checkpoint rather than a conflict detector.
-
-### Autosave (`apps/web/src/persistence/autosave.ts`)
-
-`AutosaveController` is the only code that writes the document to the server.
-
-1. Any non-remote document update (edits, undo, redo) increments `generation` and (re)starts an
-   800 ms debounce, with a 5 s max-wait so continuous editing still saves.
-2. A save captures `generation`, the encoded state and the current `revision`. **Only one save is
-   in flight**; later edits just advance `generation`.
-3. When the response arrives the controller records the new revision, and reports `saved` **only
-   if `generation` is unchanged**. Otherwise status stays `unsaved` and another save follows. A
-   slow response therefore can never mark newer edits as saved, and two requests can never race.
-4. Network errors, `5xx`, `429` and `408` retry with exponential backoff (1 s doubling to 30 s) and
-   keep every edit; `409`, `404` and other `4xx` stop automatic saving and surface a banner.
-5. Leaving the board, unmounting or hiding the tab triggers a final best-effort save; closing the
-   tab with unconfirmed edits shows the browser's leave-page warning.
-6. Loading never resets undo state mid-session: the document is built once per load, and server
-   responses are not applied back into it.
-
-Pointer movement never reaches the document (gestures are previewed locally), so saving is driven
-by committed edits, not mouse events.
 
 ### Readiness and failure behaviour
 
@@ -267,3 +249,82 @@ sharing. Their natural homes are: templates as boards flagged in their own table
 through the existing create-with-document path; assets as a table plus object storage referenced
 from documents by id; thumbnails as a derived blob keyed by board and revision; comments and
 presence as separate records or ephemeral awareness, never inside the document.
+
+## Realtime collaboration (Stage 4)
+
+### Moving parts
+
+- `packages/shared/src/realtime.ts` — event names, limits, zod payload schemas (one contract for both ends).
+- `packages/collaboration/src/collabClient.ts` — `CollabClient`: keeps a `BoardDoc` in sync over a socket; framework-free and tested with scripted sockets.
+- `apps/server/src/realtime/` — `socket.ts` (Socket.IO handlers), `rooms.ts` (`RoomManager`: one in-memory `BoardDoc` per live board + persistence), `authz.ts` (`Authorizer`), `rateLimit.ts`.
+- `apps/web` — `collab/` (context, hooks), `CollabBar` (status, avatars, share), `RemoteCursors` (DOM overlay).
+
+### Three kinds of traffic
+
+1. **Document updates** (`board:update`): Yjs deltas, validated, acknowledged, persisted.
+2. **Presence** (`presence:*`): cursors and selections. Volatile and never stored. They never
+   touch the `BoardDoc` and so can never become durable edits or undo steps.
+3. **Control**: `board:persisted`, `board:persist-failed`, `board:deleted`, `board:meta` (rename).
+
+### Join and reconnect: one code path
+
+Every connect, first or after any failure, does the same thing: the client sends its Yjs _state
+vector_; the server replies with everything the client lacks plus its own state vector; the client
+sends everything the server lacks. Offline edits, unacknowledged edits and edits made while the
+server was restarting are all just "what the server lacks", recomputed from state rather than
+retried from a queue. Yjs updates are commutative and idempotent, so duplicates and reordering are
+harmless. A lost acknowledgement (10 s timeout) is treated as a dead connection and triggers a rejoin.
+
+### Concurrent merge
+
+Objects are `Y.Map`s keyed by id, fields merge individually. Two people changing different fields
+of one object both win; changing the same field is last-writer-wins by Yjs' deterministic rule
+(identical on every replica). Delete-vs-edit resolves to deleted. Undo is a per-client
+`Y.UndoManager` that tracks only that client's local edits, so A's undo never reverts B's work.
+
+### What "Saved" means
+
+The server assigns a `seq` to every applied change and an `epoch` to each live incarnation of a
+room. An acknowledgement means "applied in server memory". The UI says **Saved** only after a
+`board:persisted` notice whose `seq` covers the client's last acknowledged change, i.e. the row in
+PostgreSQL contains it. States: _Saving…_ (sent, not durable), _Reconnecting · edits waiting_
+(made while disconnected), _Server can't save yet · retrying_ (server has it, database failing).
+A new epoch (server restart) resets the counters.
+
+### Server persistence
+
+`RoomManager` debounces writes (and caps the wait so continuous drawing still persists), runs one
+write at a time, uses compare-and-set on `board_documents.revision`, and on conflict (a REST write
+landed) merges the stored document into the live one and retries. Failures retry with backoff and
+broadcast `persist-failed`. Rooms flush on last-leave and on graceful shutdown (`SIGINT`/`SIGTERM`).
+Changes acknowledged but not yet written are lost only if the _server process is killed_; a client
+that stays open re-sends them on reconnect because it never discards what the server has not
+confirmed durable.
+
+### REST vs live
+
+While a board is live, `PUT /document` merges the incoming state into the room instead of replacing
+the stored row, and renames/deletes are pushed to the room. Nothing can overwrite live work with a
+stale document; the merge is the same Yjs merge.
+
+### Untrusted input
+
+Joins validate board id and payload sizes (update ≤ 1 MiB, state vector ≤ 64 KiB). Applied updates
+are checked against the object schema: invalid objects are purged as CRDT deletions (which
+propagate), and object count is capped. Token-bucket rate limits apply to updates, joins and
+presence; repeated violations (5 strikes) disconnect the socket. Origins are allow-listed
+(`ALLOWED_ORIGINS`). Rooms are keyed by board id and a socket belongs to one room, so there is no
+path for one board's updates to reach another. Logs never include document content or URLs with secrets.
+
+### Authorization (the honest part)
+
+`LocalDevAuthorizer` assigns a server-generated participant id and role (`editor`) to every
+connection. The client-supplied name is a sanitized display label only. There are **no accounts**:
+knowing a board URL is sufficient to edit. The `Authorizer` interface is called on join and
+re-checked on writes (viewer role is read-only, covered by tests), so real auth replaces one class.
+This is not production-ready for untrusted networks.
+
+### Known limits
+
+Single process (no Redis adapter); full-state writes to PostgreSQL (not incremental); offline edits
+are memory-only; no version history; selection is shown as outlines for objects that exist locally.

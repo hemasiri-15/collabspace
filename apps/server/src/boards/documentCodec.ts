@@ -86,3 +86,19 @@ export function toPayload(state: Uint8Array): DocumentPayload {
     state: Buffer.from(state).toString('base64'),
   };
 }
+
+/**
+ * Union of two Yjs states. A save never replaces stored content with a client snapshot: it merges,
+ * so concurrent edits survive and nothing deleted by either side comes back.
+ */
+export function mergeDocuments(stored: Uint8Array, incoming: Uint8Array): DecodedDocument {
+  const doc = new BoardDoc();
+  try {
+    doc.applyUpdate(stored, 'storage');
+    doc.applyUpdate(incoming, 'storage');
+    doc.purgeInvalid();
+    return { state: doc.encodeState(), objectCount: doc.size };
+  } finally {
+    doc.destroy();
+  }
+}

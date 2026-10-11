@@ -1,4 +1,7 @@
 import { createServer } from 'node:http';
+import { LocalDevAuthorizer } from './realtime/authz';
+import { attachRealtime } from './realtime/socket';
+import { RoomManager } from './realtime/rooms';
 import { createApp } from './app';
 import { BoardService } from './boards/service';
 import { PgBoardRepository } from './boards/repository';
@@ -11,9 +14,19 @@ const env = loadEnv();
 const logger = createLogger(env);
 const db = createPool(env.DATABASE_URL, logger, { max: env.DB_POOL_MAX });
 
+const repo = new PgBoardRepository(db);
+const noHooks = {
+  onUpdate() {},
+  onPersisted() {},
+  onPersistFailed() {},
+  onMeta() {},
+  onDeleted() {},
+};
+const rooms = new RoomManager(repo, logger, noHooks);
+
 const app = createApp({
   logger,
-  boards: new BoardService(new PgBoardRepository(db)),
+  boards: new BoardService(repo, rooms),
   checks: {
     // Reachability and schema are separate signals: "up" database with pending migrations is not ready.
     database: async () => {
@@ -24,6 +37,14 @@ const app = createApp({
   },
 });
 const server = createServer(app);
+const realtime = attachRealtime(server, {
+  manager: rooms,
+  authorizer: new LocalDevAuthorizer(),
+  logger,
+  allowedOrigins: env.ALLOWED_ORIGINS.split(',')
+    .map((o) => o.trim())
+    .filter(Boolean),
+});
 
 server.listen(env.PORT, env.HOST, () => {
   logger.info({ port: env.PORT, host: env.HOST, env: env.NODE_ENV }, 'server listening');
@@ -41,14 +62,22 @@ function shutdown(signal: string): void {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info({ signal }, 'shutting down');
-  // Stop accepting connections, let in-flight requests finish, close the pool, then exit.
-  server.close((err) => {
-    if (err) logger.error({ err }, 'error while closing server');
-    db.end()
-      .catch((e: unknown) => logger.error({ err: e }, 'error while closing database pool'))
-      .finally(() => process.exit(err ? 1 : 0));
-  });
-  server.closeIdleConnections();
+  // Stop taking new work, write every live board to PostgreSQL, then close the pool and exit.
+  void (async () => {
+    let failed = false;
+    try {
+      // Closes every socket and the HTTP server (waiting for in-flight requests)...
+      await realtime.close();
+      // ...then writes any board that still has unsaved changes, and only then the pool goes.
+      await rooms.flushAll();
+    } catch (err) {
+      failed = true;
+      logger.error({ err }, 'error during shutdown');
+    }
+    await db.end().catch((e: unknown) => logger.error({ err: e }, 'error closing database pool'));
+    process.exit(failed ? 1 : 0);
+  })();
+
   setTimeout(() => {
     logger.warn('forcing exit after timeout');
     process.exit(1);

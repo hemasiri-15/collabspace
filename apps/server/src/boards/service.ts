@@ -6,14 +6,31 @@ import {
   type SaveDocumentRequest,
 } from '@collabspace/shared';
 import { HttpError } from '../errors';
-import { decodeDocument, emptyState, readStoredDocument, toPayload } from './documentCodec';
+import {
+  decodeDocument,
+  emptyState,
+  mergeDocuments,
+  readStoredDocument,
+  toPayload,
+} from './documentCodec';
 import { InvalidCursorError, type BoardRepository } from './repository';
 
 export const DEFAULT_TITLE = 'Untitled board';
 
 /** Business rules between HTTP and storage. No Express and no SQL in here. */
+/** What the REST layer needs to know about boards being edited live. */
+export interface LiveBoards {
+  isLive(boardId: string): boolean;
+  mergeFromRest(boardId: string, update: Uint8Array): Promise<BoardSummary | null>;
+  titleChanged(boardId: string, title: string): void;
+  boardDeleted(boardId: string): void;
+}
+
 export class BoardService {
-  constructor(private readonly repo: BoardRepository) {}
+  constructor(
+    private readonly repo: BoardRepository,
+    private readonly live?: LiveBoards,
+  ) {}
 
   async create(input: CreateBoardRequest & { title?: string }): Promise<BoardSummary> {
     const title = input.title ?? DEFAULT_TITLE;
@@ -57,16 +74,38 @@ export class BoardService {
   async rename(id: string, title: string): Promise<BoardSummary> {
     const board = await this.repo.rename(id, title);
     if (!board) throw notFound();
+    this.live?.titleChanged(id, board.title);
     return board;
   }
 
   async saveDocument(id: string, input: SaveDocumentRequest): Promise<BoardSummary> {
     const decoded = decodeDocument(input.document);
+
+    // A board somebody is editing live is owned by its room: merge into it, never replace it.
+    if (this.live?.isLive(id)) {
+      const board = await this.live.mergeFromRest(id, decoded.state);
+      if (!board) throw notFound();
+      return board;
+    }
+
+    // Otherwise merge with what is stored (a stale snapshot cannot erase newer content or
+    // resurrect deleted objects), and still compare revisions so the caller learns it was stale.
+    const stored = await this.repo.get(id);
+    if (!stored) throw notFound();
+    if (stored.board.revision !== input.baseRevision) {
+      throw new HttpError(
+        409,
+        'revision_conflict',
+        'This board was saved from somewhere else since you loaded it.',
+        { currentRevision: stored.board.revision },
+      );
+    }
+    const merged = mergeDocuments(stored.state, decoded.state);
     const result = await this.repo.saveDocument({
       id,
-      baseRevision: input.baseRevision,
-      state: decoded.state,
-      objectCount: decoded.objectCount,
+      baseRevision: stored.board.revision,
+      state: merged.state,
+      objectCount: merged.objectCount,
     });
     if (result.status === 'not_found') throw notFound();
     if (result.status === 'conflict') {
@@ -82,6 +121,7 @@ export class BoardService {
 
   async delete(id: string): Promise<void> {
     if (!(await this.repo.delete(id))) throw notFound();
+    this.live?.boardDeleted(id);
   }
 }
 
