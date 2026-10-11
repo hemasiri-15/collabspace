@@ -23,12 +23,9 @@ export function ToolRail({ active, onSelect }: Props) {
           className="tool-btn"
           aria-pressed={active === tool.id}
           aria-keyshortcuts={tool.shortcut}
-          disabled={!tool.available}
           onClick={() => onSelect(tool.id)}
-          title={
-            tool.available ? `${tool.label} (${tool.shortcut})` : `${tool.label} (coming soon)`
-          }
-          aria-label={tool.available ? tool.label : `${tool.label}, coming soon`}
+          title={`${tool.label} (${tool.shortcut})`}
+          aria-label={tool.label}
         >
           {icons[tool.id]}
         </button>

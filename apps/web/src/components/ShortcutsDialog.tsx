@@ -1,13 +1,20 @@
 import { useEffect, useRef } from 'react';
 
 const SHORTCUTS: Array<[string, string]> = [
-  ['H', 'Hand tool (pan)'],
-  ['Space + drag', 'Pan temporarily'],
-  ['Scroll / two-finger drag', 'Pan'],
-  ['Ctrl/⌘ + scroll, pinch', 'Zoom at cursor'],
-  ['+  /  −', 'Zoom in / out'],
-  ['0', 'Reset zoom to 100%'],
-  ['1', 'Fit board to screen'],
+  ['V  H  R  O  L  A  P  T  S', 'Select, hand, rectangle, ellipse, line, arrow, pen, text, sticky'],
+  ['Click · Shift+click · drag', 'Select · add to selection · marquee select'],
+  ['Double-click · Enter', 'Edit text or sticky note'],
+  ['Ctrl/⌘ + Enter · Esc', 'Finish editing · cancel editing'],
+  ['Shift while drawing', 'Square / circle, 15° lines; Alt draws from centre'],
+  ['Del · Backspace', 'Delete selection'],
+  ['Ctrl/⌘ + Z · Shift+Z · Y', 'Undo · redo (your own edits only)'],
+  ['Ctrl/⌘ + A · D', 'Select all · duplicate'],
+  ['Arrow keys (Shift ×10)', 'Nudge selection'],
+  ['[  ]', 'Send to back · bring to front'],
+  ['Space + drag · scroll', 'Pan'],
+  ['Ctrl/⌘ + scroll, pinch · + −', 'Zoom'],
+  ['0 · 1', 'Zoom to 100% · fit board'],
+  ['Esc', 'Cancel gesture, clear selection, back to Select'],
   ['?', 'Show this help'],
 ];
 
@@ -46,7 +53,6 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
             </div>
           ))}
         </dl>
-        <p className="muted small">More shortcuts arrive with the editing tools.</p>
       </div>
     </dialog>
   );

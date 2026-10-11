@@ -1,25 +1,31 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import type { BoardDoc } from '@collabspace/collaboration';
+import type { ToolId } from '../state/uiSlice';
+import type { EditorController } from './editorController';
 import { contentBounds } from './geometry';
 import type { CanvasPalette } from './palette';
+import { drawOverlay } from './overlay';
 import { renderScene, type RenderStats } from './renderer';
 import type { ViewportStore } from './viewportStore';
-import { wheelZoomFactor } from './viewport';
+import { wheelZoomFactor, type Point } from './viewport';
 
 export interface UseCanvasOptions {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   doc: BoardDoc;
   store: ViewportStore;
+  controller: EditorController;
   palette: CanvasPalette;
-  /** Whether a plain primary-button drag should pan the canvas. */
-  panWithPrimary: boolean;
+  tool: ToolId;
   /** Called with the latest frame stats (for diagnostics). Not called per React render. */
   onFrame?: (stats: RenderStats) => void;
 }
 
+type Mode = 'pan' | 'tool' | null;
+
 /**
- * Connects a <canvas> to the board document and camera.
+ * Connects a <canvas> to the board document, camera and editor controller.
  *
+ * - Panning/pinching is handled here; every other pointer gesture is forwarded to the controller.
  * - All high-frequency state (pointers, the animation frame handle, size, dpr) lives in refs and
  *   closure variables: moving the pointer never triggers a React render.
  * - Frames are drawn on demand: any change schedules at most one requestAnimationFrame.
@@ -29,17 +35,19 @@ export function useCanvas({
   canvasRef,
   doc,
   store,
+  controller,
   palette,
-  panWithPrimary,
+  tool,
   onFrame,
 }: UseCanvasOptions): void {
   // Latest values for handlers that must not re-subscribe on every render.
   const paletteRef = useRef(palette);
-  const panPrimaryRef = useRef(panWithPrimary);
+  const toolRef = useRef(tool);
   const onFrameRef = useRef(onFrame);
   const scheduleRef = useRef<() => void>(() => {});
+  const resetCursorRef = useRef<() => void>(() => {});
   paletteRef.current = palette;
-  panPrimaryRef.current = panWithPrimary;
+  toolRef.current = tool;
   onFrameRef.current = onFrame;
 
   useEffect(() => {
@@ -49,21 +57,41 @@ export function useCanvas({
     if (!ctx) return;
 
     let raf = 0;
+    let hoverRaf = 0;
+    let hoverPoint: Point | null = null;
+    let hoverCursor: string | null = null;
     let dpr = window.devicePixelRatio || 1;
     let spaceHeld = false;
-    const pointers = new Map<number, { x: number; y: number }>();
+    let mode: Mode = null;
     let panning = false;
+    const pointers = new Map<number, Point>();
 
     const draw = () => {
       raf = 0;
       const size = store.getSize();
       if (size.width === 0 || size.height === 0) return;
+      const viewport = store.get();
+      const palette = paletteRef.current;
+      const rs = controller.getRenderState();
       const stats = renderScene(ctx, {
         size,
         dpr,
-        viewport: store.get(),
+        viewport,
         objects: doc.getObjects(),
-        palette: paletteRef.current,
+        palette,
+        overrides: rs.overrides,
+        hiddenIds: rs.hiddenIds,
+        extra: rs.extra,
+      });
+      drawOverlay(ctx, {
+        size,
+        dpr,
+        viewport,
+        palette,
+        selection: rs.selection,
+        selectionBounds: rs.selectionBounds,
+        handles: rs.handles,
+        marquee: rs.marquee,
       });
       onFrameRef.current?.(stats);
     };
@@ -84,44 +112,82 @@ export function useCanvas({
       schedule();
     };
 
-    const local = (e: { clientX: number; clientY: number }) => {
+    const local = (e: { clientX: number; clientY: number }): Point => {
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
 
-    const updateCursor = () => {
-      const canPan = panPrimaryRef.current || spaceHeld;
-      canvas.style.cursor = panning ? 'grabbing' : canPan ? 'grab' : 'default';
+    const applyCursor = () => {
+      const t = toolRef.current;
+      canvas.style.cursor = panning
+        ? 'grabbing'
+        : spaceHeld || t === 'hand'
+          ? 'grab'
+          : (hoverCursor ?? controller.cursorAt({ x: -1e9, y: -1e9 }));
+    };
+    resetCursorRef.current = () => {
+      hoverCursor = null;
+      applyCursor();
+    };
+
+    // Hover hit-testing walks every object, so coalesce it to once per frame.
+    const scheduleHover = (p: Point) => {
+      hoverPoint = p;
+      if (hoverRaf) return;
+      hoverRaf = requestAnimationFrame(() => {
+        hoverRaf = 0;
+        if (hoverPoint && mode === null && toolRef.current === 'select') {
+          hoverCursor = controller.cursorAt(hoverPoint);
+          applyCursor();
+        }
+      });
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      const wantsPan = e.button === 1 || (e.button === 0 && (panPrimaryRef.current || spaceHeld));
-      if (!wantsPan && pointers.size === 0) return;
+      const p = local(e);
+      const t = toolRef.current;
+      const wantsPan = e.button === 1 || (e.button === 0 && (t === 'hand' || spaceHeld));
+      if (pointers.size > 0) {
+        // A second finger turns whatever was happening into a pinch/pan gesture.
+        if (mode === 'tool') controller.cancelGesture();
+        mode = 'pan';
+      } else if (wantsPan) {
+        mode = 'pan';
+      } else if (e.button === 0) {
+        mode = 'tool';
+      } else {
+        return;
+      }
       canvas.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, local(e));
-      panning = true;
-      updateCursor();
+      pointers.set(e.pointerId, p);
+      if (mode === 'tool') controller.pointerDown({ ...p, shiftKey: e.shiftKey, altKey: e.altKey });
+      else panning = true;
+      hoverCursor = null;
+      applyCursor();
       e.preventDefault();
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const prev = pointers.get(e.pointerId);
-      if (!prev) return;
       const next = local(e);
+      const prev = pointers.get(e.pointerId);
+      if (!prev) {
+        if (mode === null) scheduleHover(next);
+        return;
+      }
+
+      if (mode === 'tool') {
+        pointers.set(e.pointerId, next);
+        controller.pointerMove({ ...next, shiftKey: e.shiftKey, altKey: e.altKey });
+        return;
+      }
 
       if (pointers.size === 2) {
         // Two-finger gesture: pinch to zoom around the midpoint, drag to pan.
-        const [a, b] = [...pointers.values()] as [
-          { x: number; y: number },
-          { x: number; y: number },
-        ];
+        const [a, b] = [...pointers.values()] as [Point, Point];
         const prevMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         const prevDist = Math.hypot(a.x - b.x, a.y - b.y);
         pointers.set(e.pointerId, next);
-        const [c, d] = [...pointers.values()] as [
-          { x: number; y: number },
-          { x: number; y: number },
-        ];
+        const [c, d] = [...pointers.values()] as [Point, Point];
         const mid = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
         const dist = Math.hypot(c.x - d.x, c.y - d.y);
         store.panBy(mid.x - prevMid.x, mid.y - prevMid.y);
@@ -134,11 +200,22 @@ export function useCanvas({
     };
 
     const onPointerEnd = (e: PointerEvent) => {
-      if (!pointers.delete(e.pointerId)) return;
+      if (!pointers.has(e.pointerId)) return;
+      const p = local(e);
+      pointers.delete(e.pointerId);
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      if (pointers.size === 0) panning = false;
-      updateCursor();
+      if (mode === 'tool') {
+        if (e.type === 'pointercancel') controller.cancelGesture();
+        else controller.pointerUp({ ...p, shiftKey: e.shiftKey, altKey: e.altKey });
+      }
+      if (pointers.size === 0) {
+        mode = null;
+        panning = false;
+      }
+      applyCursor();
     };
+
+    const onDoubleClick = (e: MouseEvent) => controller.doubleClick(local(e));
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -158,21 +235,23 @@ export function useCanvas({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !isTyping(e.target) && !spaceHeld) {
         spaceHeld = true;
-        updateCursor();
+        applyCursor();
         e.preventDefault();
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         spaceHeld = false;
-        updateCursor();
+        applyCursor();
       }
     };
     const onBlur = () => {
       spaceHeld = false;
       pointers.clear();
       panning = false;
-      updateCursor();
+      mode = null;
+      controller.cancelGesture();
+      applyCursor();
     };
 
     const observer = new ResizeObserver(resize);
@@ -182,38 +261,43 @@ export function useCanvas({
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerEnd);
     canvas.addEventListener('pointercancel', onPointerEnd);
+    canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
-    const unsubDoc = doc.subscribe(schedule);
-    const unsubView = store.subscribe(schedule);
+    const unsubscribers = [
+      doc.subscribe(schedule),
+      store.subscribe(schedule),
+      controller.subscribe(schedule),
+    ];
 
-    updateCursor();
+    applyCursor();
     resize();
 
     return () => {
       if (raf) cancelAnimationFrame(raf);
+      if (hoverRaf) cancelAnimationFrame(hoverRaf);
       observer.disconnect();
       window.removeEventListener('resize', resize);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerEnd);
       canvas.removeEventListener('pointercancel', onPointerEnd);
+      canvas.removeEventListener('dblclick', onDoubleClick);
       canvas.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
-      unsubDoc();
-      unsubView();
+      unsubscribers.forEach((u) => u());
       scheduleRef.current = () => {};
+      resetCursorRef.current = () => {};
     };
-  }, [canvasRef, doc, store]);
+  }, [canvasRef, doc, store, controller]);
 
   // Theme or tool changes need a redraw / cursor refresh but must not tear down listeners.
   useEffect(() => {
     scheduleRef.current();
-    const canvas = canvasRef.current;
-    if (canvas) canvas.style.cursor = panWithPrimary ? 'grab' : 'default';
-  }, [palette, panWithPrimary, canvasRef]);
+    resetCursorRef.current();
+  }, [palette, tool]);
 }

@@ -102,4 +102,42 @@ export const icons = {
       <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
     </Icon>
   ),
+  undo: (
+    <Icon>
+      <path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+    </Icon>
+  ),
+  redo: (
+    <Icon>
+      <path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" />
+    </Icon>
+  ),
+  trash: (
+    <Icon>
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </Icon>
+  ),
+  duplicate: (
+    <Icon>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h8" />
+    </Icon>
+  ),
+  bringToFront: (
+    <Icon>
+      <rect x="8" y="8" width="12" height="12" rx="2" />
+      <path d="M4 14V5a1 1 0 0 1 1-1h9" />
+    </Icon>
+  ),
+  sendToBack: (
+    <Icon>
+      <rect x="4" y="4" width="12" height="12" rx="2" />
+      <path d="M20 10v9a1 1 0 0 1-1 1h-9" />
+    </Icon>
+  ),
+  download: (
+    <Icon>
+      <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+    </Icon>
+  ),
 } as const;

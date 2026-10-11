@@ -66,6 +66,36 @@ function computeBounds(obj: BoardObject): Rect {
   }
 }
 
+/**
+ * Bounds of the object's own geometry, WITHOUT stroke inflation. This is what selection boxes,
+ * resize handles and marquee selection operate on, so transforms map exactly onto object fields.
+ */
+export function geometryBounds(obj: BoardObject): Rect {
+  switch (obj.type) {
+    case 'rectangle':
+    case 'ellipse':
+    case 'text':
+    case 'sticky':
+      return { x: obj.x, y: obj.y, width: obj.width, height: obj.height };
+    case 'line':
+    case 'arrow':
+      return {
+        x: Math.min(obj.x, obj.x + obj.dx),
+        y: Math.min(obj.y, obj.y + obj.dy),
+        width: Math.abs(obj.dx),
+        height: Math.abs(obj.dy),
+      };
+    case 'freehand': {
+      const b = computeBounds({ ...obj, strokeWidth: 0 });
+      return b;
+    }
+  }
+}
+
+export function selectionBounds(objects: readonly BoardObject[]): Rect | null {
+  return unionBounds(objects.map(geometryBounds));
+}
+
 export function inflate(r: Rect, by: number): Rect {
   return { x: r.x - by, y: r.y - by, width: r.width + by * 2, height: r.height + by * 2 };
 }

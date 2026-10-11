@@ -89,3 +89,8 @@ export class ViewportStore {
 export function useZoom(store: ViewportStore): number {
   return useSyncExternalStore(store.subscribe, () => store.get().zoom);
 }
+
+/** The whole camera, for overlays that must track it (e.g. the text editor). Re-renders on every camera change. */
+export function useViewport(store: ViewportStore): Viewport {
+  return useSyncExternalStore(store.subscribe, () => store.get());
+}

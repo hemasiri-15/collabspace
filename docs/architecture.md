@@ -30,7 +30,7 @@ Sections marked **Planned** are design intent, not implemented behaviour.
 - **Idempotent updates.** Re-applying a Yjs update is harmless, which is what makes duplicate or
   retried delivery safe.
 
-## Canvas engine (`apps/web/src/canvas`, partly implemented)
+## Canvas engine (`apps/web/src/canvas`, implemented for single-user editing)
 
 | Module             | Role                                                                           |
 | ------------------ | ------------------------------------------------------------------------------ |
@@ -49,9 +49,41 @@ Rendering rules:
 - Pointer moves update the camera store and refs; React does not re-render per pointer event.
 - The grid dot spacing steps by powers of 5 so it never becomes visually dense.
 
-Not yet implemented: hit testing, selection, resize handles, drawing tools, text editing, the
-remote-cursor overlay, dirty-region rendering. Dirty-region rendering will only be added if
-profiling in Stage 8 shows full-frame redraws are a bottleneck.
+### Editing model
+
+`EditorController` turns pointer and key input into document changes with these rules:
+
+- **Nothing is written during a gesture.** Drags, resizes, and new shapes are held as a transient
+  _preview_ (`overrides` and `extra` in `getRenderState()`) that the renderer draws in place of,
+  or on top of, the stored objects.
+- **One gesture = one transaction.** Pointer-up commits with a single `updateMany` or `add`, so
+  every gesture is exactly one undo step, Escape cancels with no trace in history, and (later)
+  collaborators will never receive half-finished drags.
+- **Text lives outside the document while you type.** A native `<textarea>` overlay edits a string
+  held by the controller; blur or Ctrl/Cmd+Enter writes it once. New text/sticky objects exist
+  only as a pending draft until committed, and empty new text is discarded without touching
+  history.
+- **Handle grabs keep their offset.** The pointer's offset from the handle's true position is
+  remembered, so edges never jump when a handle is grabbed off-centre.
+- **The click that ends a text edit only ends the edit** (it does not start another action), because
+  committing requests a tool change that React applies one render later.
+- **`auto` colour.** Default strokes and text use the special value `auto`, resolved per theme at
+  draw/export time, so new objects stay legible in both themes.
+- Selection is local and ephemeral. It is pruned whenever objects disappear (delete, undo, and
+  later remote deletes).
+
+Not yet implemented: the remote-cursor overlay and dirty-region rendering. Dirty-region
+rendering will only be added if profiling in Stage 7 shows full-frame redraws are a bottleneck.
+
+## Export (`apps/web/src/board/exporters.ts`)
+
+- **JSON:** `{ format: "collabspace-board", version: 1, title, exportedAt, objects[] }`, with the
+  objects exactly as stored. Every exported object passes the shared schema (tested against the
+  sample boards). There is no importer yet.
+- **SVG:** standalone, real `<text>` elements, theme-resolved colours, same smoothing as the canvas
+  for freehand. Every dynamic value (text, ids, colours) is XML-escaped and illegal control
+  characters are stripped; tests parse the output as XML and check a hostile payload cannot inject
+  markup.
 
 ## Frontend state
 

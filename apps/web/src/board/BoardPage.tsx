@@ -1,20 +1,30 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BoardDoc } from '@collabspace/collaboration';
+import type { BoardObject } from '@collabspace/shared';
 import { BrandMark } from '../components/BrandMark';
+import { ExportMenu } from '../components/ExportMenu';
 import { icons } from '../components/icons';
+import { Inspector } from '../components/Inspector';
 import { ShortcutsDialog } from '../components/ShortcutsDialog';
+import { TextEditorOverlay } from '../components/TextEditorOverlay';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { ToolRail } from '../components/ToolRail';
 import { ZoomControls } from '../components/ZoomControls';
+import { EditorController } from '../canvas/editorController';
+import { useEditorSession } from '../canvas/editorSession';
 import { contentBounds } from '../canvas/geometry';
 import { canvasPalettes } from '../canvas/palette';
 import { useCanvas } from '../canvas/useCanvas';
 import { ViewportStore } from '../canvas/viewportStore';
 import { useBoardShortcuts } from '../hooks/useBoardShortcuts';
+import { useEditorKeys } from '../hooks/useEditorKeys';
+import { useCanRedo, useCanUndo, useDocVersion } from '../hooks/useHistory';
 import { shortcutsToggled, toolSelected } from '../state/uiSlice';
 import { useAppDispatch, useAppSelector } from '../state/store';
 import { useTheme } from '../theme/ThemeContext';
+import { downloadText } from './download';
+import { exportBoardJson, exportBoardSvg, slugify } from './exporters';
 import { findBoard, type SampleBoard } from './sampleBoards';
 
 /** Floating UI footprint: tool rail on the left, or toolbars along the bottom on small screens. */
@@ -29,14 +39,22 @@ export function BoardPage() {
   const { boardId = '' } = useParams();
   const sample = findBoard(boardId);
   if (!sample) return <BoardNotFound />;
-  // Keyed so switching boards creates a fresh document and camera.
+  // Keyed so switching boards creates a fresh document, camera and controller.
   return <Editor key={sample.id} sample={sample} />;
 }
 
 function Editor({ sample }: { sample: SampleBoard }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // The editor owns the document and camera; children receive them as props (state lifted here).
-  // Not destroyed on unmount: StrictMode re-runs effects, and nothing here holds timers or sockets.
+  const dispatch = useAppDispatch();
+  const { theme } = useTheme();
+  const tool = useAppSelector((s) => s.ui.tool);
+  const shortcutsOpen = useAppSelector((s) => s.ui.shortcutsOpen);
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
+
+  // The editor owns the document, camera and controller; children receive them as props (state
+  // lifted here). Not destroyed on unmount: StrictMode re-runs effects, and nothing here holds
+  // timers or sockets.
   const [doc] = useState(() => {
     const d = new BoardDoc();
     sample.build(d);
@@ -48,25 +66,49 @@ function Editor({ sample }: { sample: SampleBoard }) {
     s.setInsets(floatingUiInsets());
     return s;
   });
+  const [controller] = useState(
+    () =>
+      new EditorController({
+        doc,
+        viewport: store,
+        getTool: () => toolRef.current,
+        requestTool: (t) => dispatch(toolSelected(t)),
+      }),
+  );
 
-  const { theme } = useTheme();
-  const dispatch = useAppDispatch();
-  const tool = useAppSelector((s) => s.ui.tool);
-  const shortcutsOpen = useAppSelector((s) => s.ui.shortcutsOpen);
-
-  useCanvas({
-    canvasRef,
-    doc,
-    store,
-    palette: canvasPalettes[theme],
-    panWithPrimary: tool === 'hand',
-  });
+  const palette = canvasPalettes[theme];
+  useCanvas({ canvasRef, doc, store, controller, palette, tool });
 
   const fit = useCallback(() => {
     store.setInsets(floatingUiInsets());
     store.fit(contentBounds(doc.getObjects()));
   }, [store, doc]);
   useBoardShortcuts(store, fit);
+  useEditorKeys(controller);
+
+  const version = useDocVersion(doc);
+  const session = useEditorSession(controller.session);
+  const canUndo = useCanUndo(doc);
+  const canRedo = useCanRedo(doc);
+  const selected = useMemo(
+    () => session.selectedIds.map((id) => doc.getObject(id)).filter((o): o is BoardObject => !!o),
+    // `version` invalidates this when a selected object's fields change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc, session, version],
+  );
+
+  const exportSvg = () =>
+    downloadText(
+      `${slugify(sample.title)}.svg`,
+      'image/svg+xml',
+      exportBoardSvg(doc.getObjects(), { ink: palette.ink, background: palette.background }),
+    );
+  const exportJson = () =>
+    downloadText(
+      `${slugify(sample.title)}.json`,
+      'application/json',
+      exportBoardJson(doc.getObjects(), { title: sample.title }),
+    );
 
   return (
     <div className="editor">
@@ -88,6 +130,27 @@ function Editor({ sample }: { sample: SampleBoard }) {
         <button
           type="button"
           className="icon-btn"
+          onClick={() => controller.undo()}
+          disabled={!canUndo}
+          aria-label="Undo"
+          title="Undo (Ctrl/⌘+Z)"
+        >
+          {icons.undo}
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => controller.redo()}
+          disabled={!canRedo}
+          aria-label="Redo"
+          title="Redo (Ctrl/⌘+Shift+Z)"
+        >
+          {icons.redo}
+        </button>
+        <ExportMenu onExportSvg={exportSvg} onExportJson={exportJson} />
+        <button
+          type="button"
+          className="icon-btn"
           onClick={() => dispatch(shortcutsToggled(true))}
           aria-label="Keyboard shortcuts"
           title="Keyboard shortcuts (?)"
@@ -106,10 +169,20 @@ function Editor({ sample }: { sample: SampleBoard }) {
         />
         <ToolRail active={tool} onSelect={(t) => dispatch(toolSelected(t))} />
         <ZoomControls store={store} onFit={fit} />
-        {doc.size === 0 && (
+        <TextEditorOverlay controller={controller} store={store} ink={palette.ink} />
+        {!session.editing && (
+          <Inspector
+            objects={selected}
+            onPatch={(entries) => doc.updateMany(entries)}
+            onArrange={(where) => controller.arrange(where)}
+            onDuplicate={() => controller.duplicateSelection()}
+            onDelete={() => controller.deleteSelection()}
+          />
+        )}
+        {doc.size === 0 && !session.editing && (
           <div className="empty-hint">
             <h2>A blank canvas</h2>
-            <p>Drawing tools arrive in the next stage. Pan and zoom already work.</p>
+            <p>Pick a tool on the left and drag to draw. Press ? for shortcuts.</p>
           </div>
         )}
       </main>

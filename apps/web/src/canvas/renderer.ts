@@ -1,6 +1,6 @@
 import type { BoardObject } from '@collabspace/shared';
 import { objectBounds, rectsIntersect } from './geometry';
-import type { CanvasPalette } from './palette';
+import { resolveColor, type CanvasPalette } from './palette';
 import { fontString, LINE_HEIGHT, measureLine, wrapLines } from './text';
 import { visibleWorldRect, type Size, type Viewport } from './viewport';
 
@@ -10,6 +10,12 @@ export interface RenderInput {
   viewport: Viewport;
   objects: readonly BoardObject[];
   palette: CanvasPalette;
+  /** Transient replacements drawn instead of the stored object (drags, resizes in progress). */
+  overrides?: ReadonlyMap<string, BoardObject>;
+  /** Objects not drawn at all (the one being edited in a text overlay). */
+  hiddenIds?: ReadonlySet<string>;
+  /** Extra objects drawn on top, e.g. a shape being created. Never part of the document. */
+  extra?: readonly BoardObject[];
 }
 
 export interface RenderStats {
@@ -42,14 +48,20 @@ export function renderScene(ctx: CanvasRenderingContext2D, input: RenderInput): 
   const view = visibleWorldRect(viewport, size);
   let drawn = 0;
   let culled = 0;
-  for (const obj of objects) {
+  const { overrides, hiddenIds, extra } = input;
+  const paint = (obj: BoardObject) => {
     if (!rectsIntersect(objectBounds(obj), view)) {
       culled++;
-      continue;
+      return;
     }
-    drawObject(ctx, obj, viewport.zoom, dpr);
+    drawObject(ctx, obj, viewport.zoom, dpr, palette.ink);
     drawn++;
+  };
+  for (const stored of objects) {
+    if (hiddenIds?.has(stored.id)) continue;
+    paint(overrides?.get(stored.id) ?? stored);
   }
+  if (extra) for (const obj of extra) paint(obj);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return { drawn, culled, frameMs: performance.now() - start };
@@ -90,13 +102,14 @@ function drawObject(
   obj: BoardObject,
   zoom: number,
   dpr: number,
+  ink: string,
 ): void {
   switch (obj.type) {
     case 'rectangle': {
       ctx.beginPath();
       if (obj.radius) ctx.roundRect(obj.x, obj.y, obj.width, obj.height, obj.radius);
       else ctx.rect(obj.x, obj.y, obj.width, obj.height);
-      paint(ctx, obj.fill, obj.stroke, obj.strokeWidth);
+      paint(ctx, obj.fill, resolveColor(obj.stroke, ink), obj.strokeWidth);
       return;
     }
     case 'ellipse': {
@@ -110,7 +123,7 @@ function drawObject(
         0,
         Math.PI * 2,
       );
-      paint(ctx, obj.fill, obj.stroke, obj.strokeWidth);
+      paint(ctx, obj.fill, resolveColor(obj.stroke, ink), obj.strokeWidth);
       return;
     }
     case 'line':
@@ -118,9 +131,10 @@ function drawObject(
       ctx.beginPath();
       ctx.moveTo(obj.x, obj.y);
       ctx.lineTo(obj.x + obj.dx, obj.y + obj.dy);
-      strokeRound(ctx, obj.stroke, obj.strokeWidth);
+      const stroke = resolveColor(obj.stroke, ink);
+      strokeRound(ctx, stroke, obj.strokeWidth);
       if (obj.type === 'arrow')
-        drawArrowHead(ctx, obj.x, obj.y, obj.dx, obj.dy, obj.stroke, obj.strokeWidth);
+        drawArrowHead(ctx, obj.x, obj.y, obj.dx, obj.dy, stroke, obj.strokeWidth);
       return;
     }
     case 'freehand': {
@@ -129,7 +143,7 @@ function drawObject(
       ctx.beginPath();
       if (p.length === 2) {
         ctx.arc(obj.x + p[0]!, obj.y + p[1]!, obj.strokeWidth / 2, 0, Math.PI * 2);
-        ctx.fillStyle = obj.stroke;
+        ctx.fillStyle = resolveColor(obj.stroke, ink);
         ctx.fill();
         return;
       }
@@ -141,12 +155,20 @@ function drawObject(
         ctx.quadraticCurveTo(obj.x + p[i]!, obj.y + p[i + 1]!, obj.x + mx, obj.y + my);
       }
       ctx.lineTo(obj.x + p[p.length - 2]!, obj.y + p[p.length - 1]!);
-      strokeRound(ctx, obj.stroke, obj.strokeWidth);
+      strokeRound(ctx, resolveColor(obj.stroke, ink), obj.strokeWidth);
       return;
     }
     case 'text': {
       if (obj.fontSize * zoom < 3) return; // illegible: skip the (expensive) text pass
-      drawLines(ctx, obj.text.split('\n'), obj.x, obj.y, obj.fontSize, obj.color, 500);
+      drawLines(
+        ctx,
+        obj.text.split('\n'),
+        obj.x,
+        obj.y,
+        obj.fontSize,
+        resolveColor(obj.color, ink),
+        500,
+      );
       return;
     }
     case 'sticky': {

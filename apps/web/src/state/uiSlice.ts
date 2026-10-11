@@ -8,7 +8,7 @@ export interface UiState {
   shortcutsOpen: boolean;
 }
 
-const initialState: UiState = { tool: 'hand', shortcutsOpen: false };
+const initialState: UiState = { tool: 'select', shortcutsOpen: false };
 
 /** Editor UI configuration. Board content lives in the Yjs document, never here. */
 const uiSlice = createSlice({
