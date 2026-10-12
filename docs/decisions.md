@@ -38,3 +38,7 @@
 | 34  | Invalid objects are purged as CRDT deletes                                                  | Bad data from a client is removed everywhere, consistently                                           |
 | 35  | `Authorizer` seam with a local-dev implementation; no fake accounts                         | Honest about no auth; real permissions attach in one place later                                     |
 | 36  | Single server process, no Redis                                                             | Smallest correct design now; scaling out is a documented later step                                  |
+| 37  | Templates are code (pure `build` functions), instantiated into new documents                | Independent copies by construction; validated before saving; no template data in user tables         |
+| 38  | Title search via `?q=` on the existing list endpoint                                        | Backward compatible; composes with keyset pagination; no new endpoint                                |
+| 39  | Align/distribute computed as plain patch entries                                            | Reuses `updateMany`: one undo step, synced and persisted like any edit                               |
+| 40  | Multi-page and AI documented, not built                                                     | Schema/protocol changes deserve their own stage; no fake features                                    |

@@ -139,6 +139,22 @@ describe('GET /api/v1/boards', () => {
   });
 });
 
+describe('GET /api/v1/boards?q=', () => {
+  it('filters by title and rejects an over-long query', async () => {
+    for (const title of ['Alpha plan', 'Beta plan', 'Gamma']) {
+      await fetch(`${base}/api/v1/boards`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+    }
+    const res = await fetch(`${base}/api/v1/boards?q=plan`);
+    const body = (await res.json()) as { items: Array<{ title: string }> };
+    expect(body.items.map((b) => b.title).sort()).toEqual(['Alpha plan', 'Beta plan']);
+    expect((await fetch(`${base}/api/v1/boards?q=${'x'.repeat(101)}`)).status).toBe(400);
+  });
+});
+
 describe('GET /api/v1/boards/:id', () => {
   it('returns a structured 404 for a missing board and 400 for a malformed id', async () => {
     const missing = await call('GET', '/api/v1/boards/does-not-exist-1');

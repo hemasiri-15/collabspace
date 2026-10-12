@@ -81,6 +81,7 @@ export function BoardCard({ board, onRename, onDelete }: Props) {
             {board.title}
           </Link>
         )}
+        <span className="badge">{board.kind === 'whiteboard' ? 'Whiteboard' : board.kind}</span>
         <span className="muted small">
           Edited {formatRelative(board.updatedAt) || 'recently'} · {board.objectCount}{' '}
           {board.objectCount === 1 ? 'object' : 'objects'}

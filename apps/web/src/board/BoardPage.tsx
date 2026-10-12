@@ -292,6 +292,8 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
             onArrange={(where) => controller.arrange(where)}
             onDuplicate={() => controller.duplicateSelection()}
             onDelete={() => controller.deleteSelection()}
+            onAlign={(edge) => controller.align(edge)}
+            onDistribute={(axis) => controller.distribute(axis)}
           />
         )}
         {doc.size === 0 && !session.editing && (

@@ -328,3 +328,25 @@ This is not production-ready for untrusted networks.
 
 Single process (no Redis adapter); full-state writes to PostgreSQL (not incremental); offline edits
 are memory-only; no version history; selection is shown as outlines for objects that exist locally.
+
+## Templates (Stage 5)
+
+`apps/web/src/templates/`: `types.ts` (definition + categories), `catalog.ts` (the shipped list),
+`designs.ts` (builders), `instantiate.ts`. A definition is a pure `build(doc)` function, never a
+stored document. Creating a project runs it into a new `BoardDoc`, verifies the result (non-empty,
+no invalid objects, otherwise `InvalidTemplateError` and nothing is saved), encodes `yjs-v1`, and
+posts it with `POST /boards`. Each project therefore has fresh object ids and shares nothing with
+the definition or other projects. Previews use the editor's own renderer on the built content. The
+`version` field is recorded in code only; documents do not remember which template they came from.
+
+## Dashboard search (Stage 5)
+
+`GET /api/v1/boards?q=text` filters by title (`ILIKE`, parameterised, `%`/`_`/`\` escaped, 1-100
+characters) and composes with keyset pagination. The web client debounces 250 ms. Search is
+title-only; there is no content search.
+
+## Align and distribute (Stage 5)
+
+`canvas/align.ts` computes plain patch entries from geometry bounds; `EditorController.align` /
+`distribute` apply them through `BoardDoc.updateMany`, so they sync, persist and undo exactly like
+any move. Distribute keeps the outer two objects fixed and needs three or more.

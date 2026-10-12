@@ -100,4 +100,49 @@ describe('Inspector', () => {
     expect(h.onDuplicate).toHaveBeenCalledTimes(1);
     expect(h.onDelete).toHaveBeenCalledTimes(1);
   });
+
+  it('offers align only for several objects and distribute only for three or more', async () => {
+    const onAlign = vi.fn();
+    const onDistribute = vi.fn();
+    const two = [rect, { ...rect, id: 'r2' }] as BoardObject[];
+    const { rerender } = render(
+      <Inspector
+        objects={[rect]}
+        onPatch={vi.fn()}
+        onArrange={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onAlign={onAlign}
+        onDistribute={onDistribute}
+      />,
+    );
+    expect(screen.queryByRole('group', { name: 'Align' })).not.toBeInTheDocument();
+    rerender(
+      <Inspector
+        objects={two}
+        onPatch={vi.fn()}
+        onArrange={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onAlign={onAlign}
+        onDistribute={onDistribute}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Align left' }));
+    expect(onAlign).toHaveBeenCalledWith('left');
+    expect(screen.getByRole('button', { name: 'Distribute horizontally' })).toBeDisabled();
+    rerender(
+      <Inspector
+        objects={[...two, { ...rect, id: 'r3' } as BoardObject]}
+        onPatch={vi.fn()}
+        onArrange={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onAlign={onAlign}
+        onDistribute={onDistribute}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Distribute vertically' }));
+    expect(onDistribute).toHaveBeenCalledWith('vertical');
+  });
 });

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { BoardDoc } from '@collabspace/collaboration';
-import type { SampleBoard } from '../board/sampleBoards';
 import { contentBounds } from '../canvas/geometry';
 import { canvasPalettes } from '../canvas/palette';
 import { renderScene } from '../canvas/renderer';
@@ -11,7 +10,7 @@ const WIDTH = 480;
 const HEIGHT = 270;
 
 /** A live preview: the same renderer as the editor, drawn once at a fixed size. */
-export function BoardThumbnail({ board }: { board: SampleBoard }) {
+export function BoardThumbnail({ board }: { board: { build: (doc: BoardDoc) => void } }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { theme } = useTheme();
   const doc = useMemo(() => {

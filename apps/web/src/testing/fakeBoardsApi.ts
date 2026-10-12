@@ -56,10 +56,12 @@ export class FakeBoardsApi implements BoardsApi {
     return doc;
   }
 
-  async list(options: { limit?: number; cursor?: string } = {}) {
+  async list(options: { limit?: number; cursor?: string; q?: string } = {}) {
     this.guard();
+    const needle = options.q?.toLowerCase();
     const all = [...this.rows.values()]
       .map((r) => r.summary)
+      .filter((b) => !needle || b.title.toLowerCase().includes(needle))
       .sort((a, b) =>
         a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? 1 : -1,
       );

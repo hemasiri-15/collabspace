@@ -16,6 +16,7 @@ import {
   simplifyPath,
   toFreehandGeometry,
 } from './drawing';
+import { alignEntries, distributeEntries, type AlignEdge, type DistributeAxis } from './align';
 import { EditorSession } from './editorSession';
 import { selectionBounds } from './geometry';
 import { hitTestAt, objectsInRect } from './hitTest';
@@ -427,6 +428,21 @@ export class EditorController {
   nudge(dx: number, dy: number): void {
     const entries: Entries = this.selectedObjects().map((o) => [o.id, translatePatch(o, dx, dy)]);
     this.doc.updateMany(entries);
+  }
+
+  /** One undo step; a no-op (returns false) when nothing would move. */
+  align(edge: AlignEdge): boolean {
+    const entries = alignEntries(this.selectedObjects(), edge);
+    if (!entries.length) return false;
+    this.doc.updateMany(entries);
+    return true;
+  }
+
+  distribute(axis: DistributeAxis): boolean {
+    const entries = distributeEntries(this.selectedObjects(), axis);
+    if (!entries.length) return false;
+    this.doc.updateMany(entries);
+    return true;
   }
 
   arrange(where: 'front' | 'back'): boolean {

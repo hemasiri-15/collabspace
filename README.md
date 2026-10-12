@@ -9,25 +9,28 @@ A real-time collaborative whiteboard built as a full-stack TypeScript monorepo.
 
 ## What works today
 
-| Area                                                                                          | State                                           |
-| --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Infinite canvas: pan, zoom-at-cursor, pinch, fit-to-screen, DPR-aware, viewport culling       | Working                                         |
-| Tools: select, hand, rectangle, ellipse, line, arrow, pen (freehand), text, sticky note       | Working                                         |
-| Selection, move, resize, nudge, delete, duplicate, z-order, inspector                         | Working                                         |
-| Text and sticky-note editing                                                                  | Working                                         |
-| Undo / redo of your own edits (one step per gesture)                                          | Working (history is per session, reset on load) |
-| Export as SVG and JSON                                                                        | Working                                         |
-| PostgreSQL persistence with versioned SQL migrations                                          | Working                                         |
-| REST API `/api/v1`: create, list (paginated), load, rename, save document, delete             | Working                                         |
-| Dashboard on real data: loading / empty / error states, create, rename, delete                | Working                                         |
-| Real-time multiplayer: shared board URL, live sync of all edits, per-user undo                | Working (two-browser tested)                    |
-| Presence: avatars, participant count, live cursors and selections                             | Working                                         |
-| Connection status: Saved / Saving / Reconnecting · edits waiting / Offline / Denied / Deleted | Working; "Saved" means committed to PostgreSQL  |
-| Reconnect, refresh and server-restart recovery; offline edits merge on return                 | Working (tab must stay open while offline)      |
-| REST saves merge into the live document (never overwrite)                                     | Working                                         |
-| `/healthz` (liveness) and `/readyz` (database reachable and schema current)                   | Working                                         |
-| Board document (Yjs) with per-field merge, validation, per-client undo                        | Working                                         |
-| Accounts, real permissions, snapshots/history, Docker image, CI, committed Playwright suite   | **Not started** (see roadmap)                   |
+| Area                                                                                                                                          | State                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Infinite canvas: pan, zoom-at-cursor, pinch, fit-to-screen, DPR-aware, viewport culling                                                       | Working                                         |
+| Tools: select, hand, rectangle, ellipse, line, arrow, pen (freehand), text, sticky note                                                       | Working                                         |
+| Selection, move, resize, nudge, delete, duplicate, z-order, inspector                                                                         | Working                                         |
+| Text and sticky-note editing                                                                                                                  | Working                                         |
+| Undo / redo of your own edits (one step per gesture)                                                                                          | Working (history is per session, reset on load) |
+| Export as SVG and JSON                                                                                                                        | Working                                         |
+| PostgreSQL persistence with versioned SQL migrations                                                                                          | Working                                         |
+| REST API `/api/v1`: create, list (paginated), load, rename, save document, delete                                                             | Working                                         |
+| Dashboard on real data: loading / empty / error states, create, rename, delete                                                                | Working                                         |
+| Dashboard: create a design, template gallery with categories, recent projects, server-side title search                                       | Working                                         |
+| Templates: 7 validated definitions (slide, poster, social post, mind map, retro, tour, architecture), each creates an independent saved board | Working                                         |
+| Editor: align (6 edges) and distribute (H/V) for multi-selection, one undo step                                                               | Working                                         |
+| Real-time multiplayer: shared board URL, live sync of all edits, per-user undo                                                                | Working (two-browser tested)                    |
+| Presence: avatars, participant count, live cursors and selections                                                                             | Working                                         |
+| Connection status: Saved / Saving / Reconnecting · edits waiting / Offline / Denied / Deleted                                                 | Working; "Saved" means committed to PostgreSQL  |
+| Reconnect, refresh and server-restart recovery; offline edits merge on return                                                                 | Working (tab must stay open while offline)      |
+| REST saves merge into the live document (never overwrite)                                                                                     | Working                                         |
+| `/healthz` (liveness) and `/readyz` (database reachable and schema current)                                                                   | Working                                         |
+| Board document (Yjs) with per-field merge, validation, per-client undo                                                                        | Working                                         |
+| Accounts, real permissions, snapshots/history, Docker image, CI, committed Playwright suite                                                   | **Not started** (see roadmap)                   |
 
 ### Known limitations
 
@@ -188,6 +191,16 @@ Every category of state has exactly one owner. Details and rationale are in
 
 Board content is deliberately **not** in Redux, Context or local storage: the server copy is the
 durable one, the `BoardDoc` is its in-memory working copy.
+
+## Stage 5 (partial): dashboard, templates, alignment
+
+Done: dashboard redesign, `GET /api/v1/boards?q=` title search, template catalogue
+(`apps/web/src/templates/`), align/distribute, spacing/type/focus design tokens.
+**Not done, deliberately:** multi-page documents (design in
+[docs/multipage-design.md](docs/multipage-design.md)), snapping, favourites/folders (no data model
+yet), a left asset panel, and any AI feature (boundary in [docs/ai-boundary.md](docs/ai-boundary.md);
+nothing is connected and no AI UI is shown). Templates are single-canvas designs: the "Title slide" is
+one 16:9 frame, not a deck. Template previews are the real renderer drawing the real content.
 
 ## Real-time collaboration (Stage 4)
 

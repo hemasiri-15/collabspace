@@ -44,7 +44,7 @@ export class BoardService {
     });
   }
 
-  async list(options: { limit: number; cursor?: string }) {
+  async list(options: { limit: number; cursor?: string; q?: string }) {
     try {
       return await this.repo.list(options);
     } catch (err) {

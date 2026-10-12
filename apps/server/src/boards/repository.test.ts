@@ -196,6 +196,28 @@ describe('PgBoardRepository', () => {
       expect(p3.nextCursor).toBeNull();
     });
 
+    it('searches titles case-insensitively, treating % and _ literally, and still paginates', async () => {
+      await blank('Quarterly Roadmap');
+      await blank('roadmap draft');
+      await blank('100% done');
+      await blank('snake_case');
+      await blank('snakeXcase');
+      const titles = async (q: string) =>
+        (await repo.list({ limit: 10, q })).items.map((b) => b.title);
+      expect((await titles('ROADMAP')).sort()).toEqual(['Quarterly Roadmap', 'roadmap draft']);
+      expect(await titles('100%')).toEqual(['100% done']);
+      expect(await titles('snake_case')).toEqual(['snake_case']); // "_" is not a wildcard
+      expect(await titles('%')).toEqual(['100% done']);
+      expect(await titles('nothing matches')).toEqual([]);
+      const p1 = await repo.list({ limit: 1, q: 'roadmap' });
+      expect(p1.nextCursor).not.toBeNull();
+      const p2 = await repo.list({ limit: 1, q: 'roadmap', cursor: p1.nextCursor! });
+      expect([...p1.items, ...p2.items].map((b) => b.title).sort()).toEqual([
+        'Quarterly Roadmap',
+        'roadmap draft',
+      ]);
+    });
+
     it('does not select document content', async () => {
       await blank('x');
       const { items } = await repo.list({ limit: 5 });

@@ -17,7 +17,7 @@ export function describeError(err: unknown): string {
 const PAGE_SIZE = 24;
 
 /** Dashboard data: the server's list of boards, plus the mutations the dashboard offers. */
-export function useBoards() {
+export function useBoards(query = '') {
   const api = useBoardsApi();
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -28,7 +28,7 @@ export function useBoards() {
     const mine = ++generation.current;
     setState({ status: 'loading' });
     api
-      .list({ limit: PAGE_SIZE, signal: controller.signal })
+      .list({ limit: PAGE_SIZE, signal: controller.signal, ...(query && { q: query }) })
       .then((page) => {
         if (mine !== generation.current) return;
         setState({
@@ -43,7 +43,7 @@ export function useBoards() {
         setState({ status: 'error', message: describeError(err) });
       });
     return () => controller.abort();
-  }, [api, attempt]);
+  }, [api, attempt, query]);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
 
@@ -52,7 +52,7 @@ export function useBoards() {
     const cursor = state.nextCursor;
     setState({ ...state, loadingMore: true });
     try {
-      const page = await api.list({ limit: PAGE_SIZE, cursor });
+      const page = await api.list({ limit: PAGE_SIZE, cursor, ...(query && { q: query }) });
       setState((s) =>
         s.status === 'ready'
           ? {
@@ -67,7 +67,7 @@ export function useBoards() {
       setState((s) => (s.status === 'ready' ? { ...s, loadingMore: false } : s));
       throw err;
     }
-  }, [api, state]);
+  }, [api, state, query]);
 
   const patchItem = useCallback((board: BoardSummary) => {
     setState((s) =>

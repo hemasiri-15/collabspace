@@ -92,21 +92,47 @@ describe('dashboard', () => {
     expect([...api.rows.values()][0]!.summary.objectCount).toBeGreaterThan(5);
   });
 
+  it('creates a template board as a saved project of its own', async () => {
+    renderAt('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'Use template Mind map' }));
+    await screen.findByRole('img', { name: /board canvas/i });
+    const [row] = [...api.rows.values()];
+    expect(row!.summary).toMatchObject({ title: 'Mind map', kind: 'whiteboard' });
+    expect(row!.summary.objectCount).toBeGreaterThan(10);
+  });
+
+  it('filters templates by category', async () => {
+    renderAt('/');
+    await screen.findByRole('heading', { name: /start from a template/i });
+    await userEvent.click(screen.getByRole('button', { name: 'Posters & flyers' }));
+    expect(screen.getByRole('button', { name: 'Use template Event poster' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use template Mind map' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByRole('button', { name: 'Use template Mind map' })).toBeInTheDocument();
+  });
+
+  it('searches projects through the server and explains an empty result', async () => {
+    api.seed('Quarterly roadmap');
+    api.seed('Retro notes');
+    renderAt('/');
+    await screen.findByRole('link', { name: 'Retro notes' });
+    await userEvent.type(screen.getByRole('searchbox', { name: /search projects/i }), 'road');
+    expect(await screen.findByRole('link', { name: 'Quarterly roadmap' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Retro notes' })).toBeNull());
+    await userEvent.clear(screen.getByRole('searchbox', { name: /search projects/i }));
+    await userEvent.type(screen.getByRole('searchbox', { name: /search projects/i }), 'zzz');
+    expect(await screen.findByText(/no projects match/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(await screen.findByRole('link', { name: 'Retro notes' })).toBeInTheDocument();
+  });
+
   it('creates a persisted blank board and navigates to it', async () => {
     api.seed('Existing');
     renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: /new board/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /create a design/i }));
     await screen.findByRole('img', { name: /board canvas/i });
     expect(api.rows.size).toBe(2);
     expect(screen.getByText(/a blank canvas/i)).toBeInTheDocument();
-  });
-
-  it('adds all sample boards on request', async () => {
-    api.seed('Existing');
-    renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: /add sample boards/i }));
-    await waitFor(() => expect(api.rows.size).toBe(1 + SAMPLE_BOARDS.length));
-    expect(await screen.findByRole('link', { name: SAMPLE_BOARDS[1]!.title })).toBeInTheDocument();
   });
 
   it('shows an error with retry when the server is unreachable', async () => {

@@ -86,6 +86,8 @@ export type SaveDocumentRequest = z.input<typeof saveDocumentRequestSchema>;
 export const listBoardsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(API_LIMITS.listMax).default(API_LIMITS.listDefault),
   cursor: z.string().min(1).max(200).optional(),
+  /** Case-insensitive substring match on the title. */
+  q: z.string().trim().min(1).max(100).optional(),
 });
 
 export const boardResponseSchema = z.object({ board: boardSummarySchema });

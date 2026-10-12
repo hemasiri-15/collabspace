@@ -23,6 +23,7 @@ export interface BoardRepository {
   list(options: {
     limit: number;
     cursor?: string;
+    q?: string;
   }): Promise<{ items: BoardSummary[]; nextCursor: string | null }>;
   get(id: string): Promise<StoredBoard | null>;
   rename(id: string, title: string): Promise<BoardSummary | null>;
@@ -129,14 +130,22 @@ export class PgBoardRepository implements BoardRepository {
     });
   }
 
-  async list({ limit, cursor }: { limit: number; cursor?: string }) {
+  async list({ limit, cursor, q }: { limit: number; cursor?: string; q?: string }) {
     const params: unknown[] = [];
-    let where = '';
+    const conditions: string[] = [];
     if (cursor) {
       const [ts, id] = decodeCursor(cursor);
       params.push(ts, id);
-      where = 'WHERE (b.updated_at, b.id) < ($1::timestamptz, $2)';
+      conditions.push(
+        `(b.updated_at, b.id) < ($${params.length - 1}::timestamptz, $${params.length})`,
+      );
     }
+    if (q) {
+      // Escape LIKE wildcards so user text is matched literally; the value is still parameterised.
+      params.push(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+      conditions.push(`b.title ILIKE $${params.length}`);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     params.push(limit + 1);
     // Fetch one extra row to learn whether another page exists. The bytea column is never selected.
     const { rows } = await this.db.query<SummaryRow>(

@@ -589,3 +589,28 @@ describe('cursor and tool behaviour', () => {
     expect(() => ctl.cancelGesture()).not.toThrow();
   });
 });
+
+describe('align and distribute', () => {
+  it('aligns the selection as one undoable step that other clients would receive as one update', () => {
+    const a = doc.add(rectInput(0, 0, 40, 20));
+    const b = doc.add(rectInput(100, 50, 60, 20));
+    ctl.session.select([a.id, b.id]);
+    expect(ctl.align('left')).toBe(true);
+    expect(doc.getObject(b.id)!.x).toBe(0);
+    doc.undo();
+    expect(doc.getObject(b.id)!.x).toBe(100); // a single undo restores everything
+    expect(doc.getObject(a.id)!.x).toBe(0);
+  });
+
+  it('distributes three objects and reports false when nothing would move', () => {
+    const ids = [rectInput(0, 0, 20, 10), rectInput(30, 0, 20, 10), rectInput(200, 0, 20, 10)].map(
+      (i) => doc.add(i).id,
+    );
+    ctl.session.select(ids);
+    expect(ctl.distribute('horizontal')).toBe(true);
+    expect(doc.getObject(ids[1]!)!.x).toBe(100);
+    expect(ctl.distribute('horizontal')).toBe(false);
+    ctl.session.select([ids[0]!]);
+    expect(ctl.align('top')).toBe(false);
+  });
+});

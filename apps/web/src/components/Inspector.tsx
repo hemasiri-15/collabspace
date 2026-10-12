@@ -19,6 +19,7 @@ import {
   textColorPatch,
   type Swatch,
 } from '../board/styleModel';
+import type { AlignEdge, DistributeAxis } from '../canvas/align';
 import { icons } from './icons';
 
 type Entries = Array<[string, BoardObjectPatch]>;
@@ -29,6 +30,9 @@ interface Props {
   onArrange: (where: 'front' | 'back') => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  /** Offered only when provided and more than one object is selected. */
+  onAlign?: (edge: AlignEdge) => void;
+  onDistribute?: (axis: DistributeAxis) => void;
 }
 
 function describe(objects: readonly BoardObject[]): string {
@@ -42,7 +46,15 @@ function describe(objects: readonly BoardObject[]): string {
 }
 
 /** Contextual properties for the selection. Emits typed patch entries; it never mutates anything itself. */
-export function Inspector({ objects, onPatch, onArrange, onDuplicate, onDelete }: Props) {
+export function Inspector({
+  objects,
+  onPatch,
+  onArrange,
+  onDuplicate,
+  onDelete,
+  onAlign,
+  onDistribute,
+}: Props) {
   if (objects.length === 0) return null;
   const cap = capabilities(objects);
 
@@ -111,6 +123,51 @@ export function Inspector({ objects, onPatch, onArrange, onDuplicate, onDelete }
             onPick={(v) => onPatch(fontSizePatch(objects, v))}
           />
         </Group>
+      )}
+
+      {objects.length > 1 && onAlign && (
+        <div className="inspector-actions" role="group" aria-label="Align">
+          {(
+            [
+              ['left', 'Align left', icons.alignLeft],
+              ['hcenter', 'Align horizontal centres', icons.alignHCenter],
+              ['right', 'Align right', icons.alignRight],
+              ['top', 'Align top', icons.alignTop],
+              ['vmiddle', 'Align vertical middles', icons.alignVMiddle],
+              ['bottom', 'Align bottom', icons.alignBottom],
+            ] as const
+          ).map(([edge, label, icon]) => (
+            <button
+              key={edge}
+              type="button"
+              className="icon-btn"
+              aria-label={label}
+              title={label}
+              onClick={() => onAlign(edge)}
+            >
+              {icon}
+            </button>
+          ))}
+          {onDistribute &&
+            (
+              [
+                ['horizontal', 'Distribute horizontally', icons.distributeH],
+                ['vertical', 'Distribute vertically', icons.distributeV],
+              ] as const
+            ).map(([axis, label, icon]) => (
+              <button
+                key={axis}
+                type="button"
+                className="icon-btn"
+                aria-label={label}
+                title={objects.length < 3 ? `${label} (select 3 or more)` : label}
+                disabled={objects.length < 3}
+                onClick={() => onDistribute(axis)}
+              >
+                {icon}
+              </button>
+            ))}
+        </div>
       )}
 
       <div className="inspector-actions" role="group" aria-label="Arrange">

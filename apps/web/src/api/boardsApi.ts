@@ -42,7 +42,12 @@ export interface BoardPage {
 
 /** Everything the UI needs from persistence. React components depend on this, not on fetch. */
 export interface BoardsApi {
-  list(options?: { limit?: number; cursor?: string; signal?: AbortSignal }): Promise<BoardPage>;
+  list(options?: {
+    limit?: number;
+    cursor?: string;
+    q?: string;
+    signal?: AbortSignal;
+  }): Promise<BoardPage>;
   create(request?: CreateBoardRequest): Promise<BoardSummary>;
   get(
     id: string,
@@ -111,10 +116,11 @@ export function createHttpBoardsApi(
   }
 
   return {
-    list: ({ limit, cursor, signal } = {}) => {
+    list: ({ limit, cursor, q: search, signal } = {}) => {
       const q = new URLSearchParams();
       if (limit) q.set('limit', String(limit));
       if (cursor) q.set('cursor', cursor);
+      if (search) q.set('q', search);
       const qs = q.size ? `?${q}` : '';
       return request('GET', `/boards${qs}`, boardListResponseSchema, { signal });
     },
