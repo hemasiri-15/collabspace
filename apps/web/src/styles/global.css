@@ -1078,3 +1078,107 @@ kbd {
 .inspector-actions + .inspector-actions {
   margin-top: var(--space-2);
 }
+/* ---------- Inspector fields and layers (Stage 6) ---------- */
+.num-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.num-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.num-field input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+.num-field input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.layers {
+  position: absolute;
+  left: 76px;
+  top: 14px;
+  bottom: 76px; /* clear of the zoom controls */
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  z-index: 3;
+}
+.layers-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.layers-head .icon-btn {
+  margin-left: auto;
+}
+.layers-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+}
+.layers-empty {
+  padding: var(--space-3);
+}
+.layer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.layer:hover {
+  background: var(--surface-hover);
+}
+.layer[aria-pressed='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.layer:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.layer-type {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.layer-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .layers {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: 150px;
+    width: auto;
+    max-height: 40%;
+  }
+}

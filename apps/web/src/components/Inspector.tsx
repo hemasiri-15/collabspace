@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { BoardObject, BoardObjectPatch } from '@collabspace/shared';
 import {
   capabilities,
@@ -20,6 +21,13 @@ import {
   type Swatch,
 } from '../board/styleModel';
 import type { AlignEdge, DistributeAxis } from '../canvas/align';
+import {
+  placementOf,
+  placementPatch,
+  radiusOf,
+  radiusPatch,
+  type PlacementField,
+} from '../board/placement';
 import { icons } from './icons';
 
 type Entries = Array<[string, BoardObjectPatch]>;
@@ -63,6 +71,53 @@ export function Inspector({
       <header className="inspector-head">
         <strong>{describe(objects)}</strong>
       </header>
+
+      {objects.length === 1 && (
+        <Group label="Position & size">
+          <div className="num-grid">
+            {(
+              [
+                ['x', 'X'],
+                ['y', 'Y'],
+                ['width', 'W'],
+                ['height', 'H'],
+              ] as const
+            )
+              .filter(([field]) => placementOf(objects[0]!, field) !== undefined)
+              .map(([field, label]) => (
+                <NumberField
+                  key={field}
+                  label={label}
+                  name={
+                    { x: 'X position', y: 'Y position', width: 'Width', height: 'Height' }[field]
+                  }
+                  value={placementOf(objects[0]!, field)!}
+                  onCommit={(raw) => {
+                    const patch = placementPatch(objects[0]!, field as PlacementField, raw);
+                    if (patch) onPatch([[objects[0]!.id, patch]]);
+                  }}
+                />
+              ))}
+          </div>
+        </Group>
+      )}
+      {objects.some((o) => o.type === 'rectangle') && (
+        <Group label="Corners">
+          <NumberField
+            label="R"
+            name="Corner radius"
+            value={
+              commonValue(objects, radiusOf) === 'mixed'
+                ? 'mixed'
+                : (commonValue(objects, radiusOf) ?? 0)
+            }
+            onCommit={(raw) => {
+              const entries = radiusPatch(objects, raw);
+              if (entries.length) onPatch(entries);
+            }}
+          />
+        </Group>
+      )}
 
       {cap.stroke && (
         <Group label="Stroke">
@@ -278,5 +333,59 @@ function Choices({
         </button>
       ))}
     </div>
+  );
+}
+
+function NumberField({
+  label,
+  name,
+  value,
+  onCommit,
+}: {
+  label: string;
+  name: string;
+  value: number | 'mixed';
+  onCommit: (raw: string) => void;
+}) {
+  const shown = value === 'mixed' ? '' : String(Math.round(value * 100) / 100);
+  const [draft, setDraft] = useState(shown);
+  const [editing, setEditing] = useState(false);
+  const cancelled = useRef(false);
+
+  useEffect(() => {
+    if (!editing) setDraft(shown);
+  }, [shown, editing]);
+
+  const commit = () => {
+    setEditing(false);
+    if (!cancelled.current && draft !== shown) onCommit(draft);
+    else setDraft(shown);
+    cancelled.current = false;
+  };
+
+  return (
+    <label className="num-field">
+      <span aria-hidden="true">{label}</span>
+      <input
+        inputMode="decimal"
+        aria-label={name}
+        value={draft}
+        placeholder={value === 'mixed' ? 'Mixed' : undefined}
+        onFocus={(e) => {
+          setEditing(true);
+          e.target.select();
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          if (e.key === 'Escape') {
+            cancelled.current = true;
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+      />
+    </label>
   );
 }

@@ -189,6 +189,12 @@ export const icons = {
       <rect x="8" y="9.5" width="8" height="5" rx="1" />
     </Icon>
   ),
+  layers: (
+    <Icon>
+      <path d="M12 4l8 4-8 4-8-4 8-4z" />
+      <path d="M4 12l8 4 8-4M4 16l8 4 8-4" />
+    </Icon>
+  ),
   search: (
     <Icon>
       <circle cx="11" cy="11" r="6.5" />

@@ -4,9 +4,10 @@ import { icons } from './icons';
 interface Props {
   onExportSvg: () => void;
   onExportJson: () => void;
+  onExportPng: () => void;
 }
 
-export function ExportMenu({ onExportSvg, onExportJson }: Props) {
+export function ExportMenu({ onExportSvg, onExportJson, onExportPng }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const firstItem = useRef<HTMLButtonElement>(null);
@@ -47,6 +48,9 @@ export function ExportMenu({ onExportSvg, onExportJson }: Props) {
       </button>
       {open && (
         <div className="menu" role="menu" aria-label="Export board">
+          <button type="button" role="menuitem" className="menu-item" onClick={choose(onExportPng)}>
+            Export as PNG
+          </button>
           <button
             ref={firstItem}
             type="button"

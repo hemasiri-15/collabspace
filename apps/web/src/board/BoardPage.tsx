@@ -32,7 +32,9 @@ import { useCanRedo, useCanUndo, useDocVersion } from '../hooks/useHistory';
 import { shortcutsToggled, toolSelected } from '../state/uiSlice';
 import { useAppDispatch, useAppSelector } from '../state/store';
 import { useTheme } from '../theme/ThemeContext';
-import { downloadText } from './download';
+import { downloadBlob, downloadText } from './download';
+import { exportBoardPng } from './pngExport';
+import { LayersPanel } from '../components/LayersPanel';
 import { exportBoardJson, exportBoardSvg, slugify } from './exporters';
 
 /** Floating UI footprint: tool rail on the left, or toolbars along the bottom on small screens. */
@@ -94,6 +96,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
   // The server's title; replaced by the server's answer after every rename.
   const [title, setTitle] = useState(board.title);
   const [notice, setNotice] = useState<string | null>(null);
+  const [layersOpen, setLayersOpen] = useState(false);
 
   // The live connection is the only thing that writes the document to the server.
   const createSocket = useSocketFactory();
@@ -182,6 +185,23 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
     collab.setCursor(w);
   };
 
+  const exportPng = async () => {
+    setNotice(null);
+
+    try {
+      const { blob } = await exportBoardPng(doc.getObjects(), {
+        ink: palette.ink,
+        background: palette.background,
+      });
+
+      downloadBlob(`${slugify(title)}.png`, blob);
+    } catch (err) {
+      setNotice(
+        `Could not export the image. ${err instanceof Error ? err.message : 'Unknown error.'}`,
+      );
+    }
+  };
+
   const exportSvg = () =>
     downloadText(
       `${slugify(title)}.svg`,
@@ -226,7 +246,24 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           {icons.redo}
         </button>
         <Participants collab={collab} />
-        <ExportMenu onExportSvg={exportSvg} onExportJson={exportJson} />
+
+        <ExportMenu
+          onExportSvg={exportSvg}
+          onExportJson={exportJson}
+          onExportPng={() => void exportPng()}
+        />
+
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => setLayersOpen((o) => !o)}
+          aria-label="Layers"
+          aria-pressed={layersOpen}
+          title="Layers"
+        >
+          {icons.layers}
+        </button>
+
         <button
           type="button"
           className="icon-btn"
@@ -281,8 +318,13 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           role="img"
           aria-label={`${title} board canvas with ${doc.size} objects`}
         />
+
         <RemoteCursors collab={collab} store={store} doc={doc} />
+        {layersOpen && (
+          <LayersPanel doc={doc} controller={controller} onClose={() => setLayersOpen(false)} />
+        )}
         <ToolRail active={tool} onSelect={(t) => dispatch(toolSelected(t))} />
+
         <ZoomControls store={store} onFit={fit} />
         <TextEditorOverlay controller={controller} store={store} ink={palette.ink} />
         {!session.editing && (
