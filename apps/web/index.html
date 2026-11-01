@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="CollabSpace: a real-time collaborative whiteboard." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>CollabSpace</title>
+    <style>
+      /* Painted before any stylesheet or script, so there is no white flash in either theme.
+         Keep in step with --bg in src/styles/global.css (a test enforces it). */
+      html {
+        background: #0b0f19;
+      }
+      html[data-theme='light'] {
+        background: #f5f6fb;
+      }
+    </style>
+    <script>
+      // Apply the saved theme before first paint to avoid a flash.
+      try {
+        var t = localStorage.getItem('collabspace.theme');
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

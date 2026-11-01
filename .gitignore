@@ -1,0 +1,21 @@
+node_modules
+dist
+coverage
+.env
+.env.local
+.env.*
+!.env.example
+*.log
+playwright-report
+test-results
+.DS_Store
+.env.before-lite-test
+*.tsbuildinfo
+playwright/.cache
+.vite
+.vscode/
+.idea/
+*.swp
+*.swo
+# Temporary backup files
+*.bak
