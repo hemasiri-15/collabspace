@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { BoardDoc } from '@collabspace/collaboration';
-import { CURRENT_SCHEMA_VERSION, LIMITS, type BoardSummary } from '@collabspace/shared';
+import { CURRENT_SCHEMA_VERSION, type BoardSummary } from '@collabspace/shared';
 import type { Logger } from 'pino';
 import type { BoardRepository } from '../boards/repository';
-import { readStoredDocument } from '../boards/documentCodec';
+import { limitBreachError, readStoredDocument } from '../boards/documentCodec';
 import { HttpError } from '../errors';
 
 export interface RoomOptions {
@@ -23,6 +23,11 @@ export interface RoomHooks {
   onPersistFailed(room: Room): void;
   onMeta(room: Room): void;
   onDeleted(room: Room): void;
+}
+
+/** The live document cannot be saved or merged without exceeding a document limit. Nothing is deleted. */
+class LimitError extends Error {
+  readonly code = 'limit_exceeded';
 }
 
 export class RoomError extends Error {
@@ -145,16 +150,25 @@ export class RoomManager {
     return room;
   }
 
-  /** Apply an update from an untrusted source. Throws on bytes Yjs cannot decode. */
-  applyUntrusted(room: Room, update: Uint8Array, origin: string): { purged: number } {
+  /**
+   * Apply an update from an untrusted source. Throws on bytes Yjs cannot decode.
+   *
+   * Nothing is ever deleted to make room. When the update could take the document over a limit (total
+   * objects, recognised plus unknown-type, or the unknown-type data) it is checked on a scratch copy
+   * first and refused whole (`rejected: true`): it is not applied, so it is neither broadcast nor
+   * persisted and the room is unchanged. Small updates to a room with plenty of headroom skip the
+   * copy, which is what keeps ordinary edits cheap. Objects that fail the schema are still removed.
+   */
+  applyUntrusted(
+    room: Room,
+    update: Uint8Array,
+    origin: string,
+  ): { purged: number; rejected: boolean } {
+    if (room.doc.mayBreakLimits(update) && room.doc.wouldBreakLimits(update))
+      return { purged: 0, rejected: true };
     room.doc.applyUpdate(update, origin);
     // Objects that fail the shared schema are deleted for everyone, as a normal CRDT delete.
-    const purged = room.doc.purgeInvalid().length;
-    if (room.doc.size > LIMITS.maxObjectsPerBoard) {
-      const surplus = room.doc.getObjects().slice(LIMITS.maxObjectsPerBoard);
-      room.doc.remove(surplus.map((o) => o.id));
-    }
-    return { purged };
+    return { purged: room.doc.purgeInvalid().length, rejected: false };
   }
 
   private onDocUpdate(room: Room, update: Uint8Array, origin: unknown): void {
@@ -218,6 +232,9 @@ export class RoomManager {
   /** One compare-and-set write. Returns false when the board vanished. */
   private async persistOnce(room: Room): Promise<boolean> {
     for (let attempt = 0; attempt < 4; attempt++) {
+      // Last line of defence: nothing over a document limit is ever written.
+      const breach = room.doc.limitBreach();
+      if (breach) throw new LimitError(`document over limit: ${breach}`);
       const seq = room.seq;
       const state = room.doc.encodeState();
       const result = await this.repo.saveDocument({
@@ -247,7 +264,13 @@ export class RoomManager {
         this.markDeleted(room);
         return false;
       }
-      room.doc.applyUpdate(readStoredDocument(latest.format, latest.state).state, 'rebase');
+      const stored = readStoredDocument(latest.format, latest.state).state;
+      // The union of two valid documents can still be too big: refuse it (a failed save, retried)
+      // instead of broadcasting it, writing it or deleting anything.
+      const rebaseBreach = room.doc.wouldBreakLimits(stored);
+      if (rebaseBreach)
+        throw new LimitError(`rebase would exceed a document limit: ${rebaseBreach}`);
+      room.doc.applyUpdate(stored, 'rebase');
       room.revision = latest.board.revision;
     }
     throw new Error('revision kept changing');
@@ -298,6 +321,8 @@ export class RoomManager {
   async mergeFromRest(boardId: string, update: Uint8Array): Promise<BoardSummary | null> {
     const room = this.rooms.get(boardId);
     if (!room) return null;
+    const breach = room.doc.wouldBreakLimits(update);
+    if (breach) throw limitBreachError(breach);
     room.doc.applyUpdate(update, 'rest');
     room.doc.purgeInvalid();
     await this.persist(room);

@@ -1,4 +1,4 @@
-import { BoardDoc, validateDocumentModel } from '@collabspace/collaboration';
+import { BoardDoc, validateDocumentModel, type LimitBreach } from '@collabspace/collaboration';
 import {
   API_LIMITS,
   CURRENT_SCHEMA_VERSION,
@@ -77,11 +77,10 @@ function loadAndValidate(
         invalidObjects: doc.invalidIds.size,
       });
     }
-    if (doc.size > LIMITS.maxObjectsPerBoard) {
-      throw new HttpError(status, code, 'The document has too many objects.', {
-        maxObjects: LIMITS.maxObjectsPerBoard,
-      });
-    }
+    // Objects of a type this build does not know are kept, never trimmed: a document over any limit
+    // (total objects, recognised and preserved together, or the preserved data) is refused whole.
+    const breach = doc.limitBreach();
+    if (breach) throw limitBreachError(breach, status, code);
     // Kind-specific structure (a design's page, a deck's slides) is checked like object validity:
     // a project that would not open correctly is refused before it is stored.
     const problem = validateDocumentModel(kind, doc);
@@ -90,6 +89,25 @@ function loadAndValidate(
   } finally {
     doc.destroy();
   }
+}
+
+/** The safe client-facing error for a document that is over a document-wide limit. */
+export function limitBreachError(
+  breach: LimitBreach,
+  status = 422,
+  code: 'invalid_document' | 'unsupported_document' = 'invalid_document',
+): HttpError {
+  if (breach === 'objects') {
+    return new HttpError(status, code, 'The document has too many objects.', {
+      maxObjects: LIMITS.maxObjectsPerBoard,
+    });
+  }
+  return new HttpError(
+    status,
+    code,
+    'The document holds too much data of types this version does not support.',
+    { maxObjects: LIMITS.maxForeignObjects, maxBytes: LIMITS.maxForeignBytes },
+  );
 }
 
 export function toPayload(state: Uint8Array): DocumentPayload {
@@ -114,6 +132,8 @@ export function mergeDocuments(
     doc.applyUpdate(stored, 'storage');
     doc.applyUpdate(incoming, 'storage');
     doc.purgeInvalid();
+    const breach = doc.limitBreach();
+    if (breach) throw limitBreachError(breach);
     const problem = validateDocumentModel(kind, doc);
     if (problem) throw new HttpError(422, 'invalid_document', problem);
     return { state: doc.encodeState(), objectCount: doc.size };

@@ -3,12 +3,13 @@ import { createServer, type Server } from 'node:http';
 import * as Y from 'yjs';
 import { io, type Socket } from 'socket.io-client';
 import { BoardDoc, CollabClient } from '@collabspace/collaboration';
-import { EVT, SLIDE_PAGE, type NewBoardObject } from '@collabspace/shared';
+import { EVT, LIMITS, SLIDE_PAGE, type NewBoardObject } from '@collabspace/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
 import { PgBoardRepository, type BoardRepository } from '../boards/repository';
 import { BoardService } from '../boards/service';
 import { createLogger } from '../logger';
+import { bulkDoc, changeOf, foreignFields, rectFields, writeObjects } from '../testing/bulk';
 import { createTestDatabase, type TestDatabase } from '../testing/testDb';
 import { LocalDevAuthorizer, type Authorizer } from './authz';
 import { RoomManager, type RoomOptions } from './rooms';
@@ -468,6 +469,121 @@ describe('untrusted input', () => {
     expect(victim.doc.invalidIds.has('evil-object')).toBe(false);
   });
 
+  it('keeps objects of a type it does not know, and unknown fields on known types', async () => {
+    const s = await server();
+    const board = await newBoard(s);
+    const peerDoc = peer(s.url, board.id);
+    peerDoc.collab.start();
+    await connected(peerDoc);
+
+    const newer = rawSocket(s.url);
+    await waitConnect(newer);
+    await call(newer, EVT.join, { boardId: board.id, stateVector: emptySv() });
+    const fromNewerBuild = new Y.Doc();
+    const objects = fromNewerBuild.getMap<Y.Map<unknown>>('objects');
+    const future = new Y.Map<unknown>();
+    future.set('type', 'hologram');
+    future.set('intensity', 0.8);
+    objects.set('future-object', future);
+    const rect = new Y.Map<unknown>();
+    for (const [k, v] of Object.entries({
+      type: 'rectangle',
+      z: 1,
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      fill: '#fff',
+      stroke: '#000',
+      strokeWidth: 1,
+      futureTint: '#f00',
+    }))
+      rect.set(k, v);
+    objects.set('known-with-extra', rect);
+    const res = await call<{ ok: boolean }>(newer, EVT.update, {
+      update: Y.encodeStateAsUpdate(fromNewerBuild),
+    });
+    expect(res.ok).toBe(true);
+
+    const live = () => s.manager.getLive(board.id)!.doc;
+    await vi.waitFor(() => expect(live().foreignIds.has('future-object')).toBe(true));
+    expect(live().invalidIds.size).toBe(0);
+    const raw = (d: typeof peerDoc.doc, id: string) =>
+      d.doc.getMap<Y.Map<unknown>>('objects').get(id)?.toJSON();
+    expect(raw(live(), 'future-object')).toMatchObject({ type: 'hologram', intensity: 0.8 });
+    expect(raw(live(), 'known-with-extra')).toMatchObject({ futureTint: '#f00' });
+    // Another editor receives them too, and nothing was purged for everyone.
+    await vi.waitFor(() => expect(peerDoc.doc.foreignIds.has('future-object')).toBe(true));
+    expect(raw(peerDoc.doc, 'known-with-extra')).toMatchObject({ futureTint: '#f00' });
+  });
+
+  describe('aggregate limit on preserved unknown-type data', () => {
+    /** An update that adds `count` objects of an unknown type, each about 30 KB, under 1 MiB in all. */
+    const bulkUpdate = (prefix: string, count: number) => {
+      const d = new Y.Doc();
+      const objects = d.getMap<Y.Map<unknown>>('objects');
+      for (let i = 0; i < count; i++) {
+        const m = new Y.Map<unknown>();
+        m.set('type', 'hologram');
+        m.set('payload', 'x'.repeat(30_000));
+        objects.set(`${prefix}${i}`, m);
+      }
+      return Y.encodeStateAsUpdate(d);
+    };
+
+    it('refuses an update that would grow past the limit and keeps what is already held', async () => {
+      const s = await server();
+      const board = await newBoard(s);
+      const sock = rawSocket(s.url);
+      await waitConnect(sock);
+      await call(sock, EVT.join, { boardId: board.id, stateVector: emptySv() });
+
+      // Two updates of 30 objects each: 1.8 MiB in all, below the 2 MiB limit.
+      for (const prefix of ['a', 'b']) {
+        const ok = await call<{ ok: boolean }>(sock, EVT.update, {
+          update: bulkUpdate(prefix, 30),
+        });
+        expect(ok.ok).toBe(true);
+      }
+      const live = () => s.manager.getLive(board.id)!.doc;
+      await vi.waitFor(() => expect(live().foreignIds.size).toBe(60));
+
+      // A third would reach 2.7 MiB: refused, and nothing already preserved is deleted.
+      const refused = await call<{ ok: boolean; code?: string }>(sock, EVT.update, {
+        update: bulkUpdate('c', 30),
+      });
+      expect(refused).toEqual({ ok: false, code: 'invalid' });
+      expect(live().foreignIds.size).toBe(60);
+      expect(live().foreignIds.has('a0')).toBe(true);
+      expect(live().foreignIds.has('c0')).toBe(false);
+      expect(live().invalidIds.size).toBe(0);
+    });
+
+    it('refuses a large update that brings in too many unknown objects, before applying any of it', async () => {
+      const s = await server();
+      const board = await newBoard(s);
+      const sock = rawSocket(s.url);
+      await waitConnect(sock);
+      await call(sock, EVT.join, { boardId: board.id, stateVector: emptySv() });
+
+      // More objects than the count limit, each tiny, in one update well under 1 MiB.
+      const d = new Y.Doc();
+      const objects = d.getMap<Y.Map<unknown>>('objects');
+      for (let i = 0; i <= 2_000; i++) {
+        const m = new Y.Map<unknown>();
+        m.set('type', 'hologram');
+        objects.set(`t${i}`, m);
+      }
+      const res = await call<{ ok: boolean; code?: string }>(sock, EVT.update, {
+        update: Y.encodeStateAsUpdate(d),
+      });
+      expect(res).toEqual({ ok: false, code: 'invalid' });
+      const live = s.manager.getLive(board.id)!;
+      expect(live.doc.foreignIds.size).toBe(0); // nothing was applied
+      expect(live.seq).toBe(0);
+    });
+  });
+
   it('disconnects a socket after repeated violations', async () => {
     const s = await server();
     const board = await newBoard(s);
@@ -873,5 +989,224 @@ describe('reconnection', () => {
     const check = new BoardDoc();
     check.applyUpdate(stored!.state);
     expect(check.has(kept.id) && check.has(offline.id)).toBe(true);
+  });
+});
+
+describe('total object limit on live updates and merges', { timeout: 60_000 }, () => {
+  const MAX = LIMITS.maxObjectsPerBoard;
+
+  const boardWith = (s: TestServer, rects: number, foreign = 0) => {
+    const d = bulkDoc(rects, foreign);
+    return s.repo.create({
+      title: 'Nearly full',
+      kind: 'whiteboard',
+      state: d.encodeState(),
+      objectCount: d.size,
+    });
+  };
+  async function join(s: TestServer, boardId: string): Promise<Socket> {
+    const sock = rawSocket(s.url);
+    await waitConnect(sock);
+    const res = await call<{ ok: boolean }>(sock, EVT.join, { boardId, stateVector: emptySv() });
+    expect(res.ok).toBe(true);
+    return sock;
+  }
+  const liveOf = (s: TestServer, id: string) => s.manager.getLive(id)!;
+  /** An update that adds one object. Built on its own, so it costs nothing however big the board is. */
+  const add = (_s: TestServer, _id: string, objectId: string, fields: Record<string, unknown>) => {
+    const d = new BoardDoc();
+    writeObjects(d, [[objectId, fields]]);
+    return d.encodeState();
+  };
+  const storedDoc = async (s: TestServer, id: string) => {
+    const d = new BoardDoc();
+    d.applyUpdate((await s.repo.get(id))!.state);
+    return d;
+  };
+  const quiet = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+
+  it('acknowledges, broadcasts and persists an update that lands exactly on the limit', async () => {
+    const s = await server();
+    const board = await boardWith(s, MAX - 1);
+    const sender = await join(s, board.id);
+    const watcher = await join(s, board.id);
+    const seen: unknown[] = [];
+    watcher.on(EVT.update, (p: unknown) => seen.push(p));
+
+    const res = await call<{ ok: boolean; seq?: number }>(sender, EVT.update, {
+      update: add(s, board.id, 'last', rectFields(1e6)),
+    });
+    expect(res.ok).toBe(true);
+    expect(res.seq).toBe(liveOf(s, board.id).seq);
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    expect(liveOf(s, board.id).doc.totalObjects).toBe(MAX);
+    await s.manager.persist(liveOf(s, board.id));
+    expect((await storedDoc(s, board.id)).has('last')).toBe(true);
+  });
+
+  it('refuses the update that would go one above: no ack, no broadcast, no write, state intact', async () => {
+    const s = await server();
+    const board = await boardWith(s, MAX - 1);
+    const sender = await join(s, board.id);
+    const watcher = await join(s, board.id);
+    const seen: unknown[] = [];
+    watcher.on(EVT.update, (p: unknown) => seen.push(p));
+
+    await call(sender, EVT.update, { update: add(s, board.id, 'last', rectFields(1e6)) });
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    await s.manager.persist(liveOf(s, board.id));
+    const revision = (await s.repo.get(board.id))!.board.revision;
+    const seq = liveOf(s, board.id).seq;
+
+    const refused = await call<{ ok: boolean; code?: string; seq?: number }>(sender, EVT.update, {
+      update: add(s, board.id, 'too-many', rectFields(1e6 + 1)),
+    });
+    expect(refused).toEqual({ ok: false, code: 'invalid' }); // no `ok: true`, no `seq`
+    await quiet();
+    expect(seen).toHaveLength(1); // the watcher never heard of it
+    const live = liveOf(s, board.id);
+    expect(live.seq).toBe(seq); // nothing was applied...
+    expect(live.dirty).toBe(false); // ...so there is nothing to write
+    expect(live.doc.has('too-many')).toBe(false);
+    expect(live.doc.totalObjects).toBe(MAX);
+    expect(live.doc.has('last')).toBe(true); // earlier valid objects are all still there
+
+    await s.manager.persist(live);
+    const stored = await s.repo.get(board.id);
+    expect(stored!.board.revision).toBe(revision);
+    expect((await storedDoc(s, board.id)).has('too-many')).toBe(false);
+  });
+
+  it('keeps serving ordinary updates after a rejection', async () => {
+    const s = await server();
+    const board = await boardWith(s, MAX);
+    const sender = await join(s, board.id);
+    const watcher = await join(s, board.id);
+    const seen: unknown[] = [];
+    watcher.on(EVT.update, (p: unknown) => seen.push(p));
+
+    const refused = await call<{ ok: boolean }>(sender, EVT.update, {
+      update: add(s, board.id, 'extra', rectFields(1e6)),
+    });
+    expect(refused.ok).toBe(false);
+    // Editing an object that is already there does not add one: accepted and broadcast as usual.
+    const edit = changeOf(liveOf(s, board.id).doc, (r) => r.update('or0', { x: 77 }));
+    const ok = await call<{ ok: boolean }>(sender, EVT.update, { update: edit });
+    expect(ok.ok).toBe(true);
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    expect(liveOf(s, board.id).doc.getObject('or0')).toMatchObject({ x: 77 });
+  });
+
+  it('counts preserved unknown-type objects: recognised + unknown share one limit', async () => {
+    const s = await server();
+    const board = await boardWith(s, MAX - 10, 9); // MAX - 1 in all
+    const sender = await join(s, board.id);
+
+    const toLimit = await call<{ ok: boolean }>(sender, EVT.update, {
+      update: add(s, board.id, 'f-last', foreignFields()),
+    });
+    expect(toLimit.ok).toBe(true);
+    expect(liveOf(s, board.id).doc.totalObjects).toBe(MAX);
+
+    const recognised = await call<{ ok: boolean }>(sender, EVT.update, {
+      update: add(s, board.id, 'r-extra', rectFields(1e6)),
+    });
+    const unknown = await call<{ ok: boolean }>(sender, EVT.update, {
+      update: add(s, board.id, 'f-extra', foreignFields()),
+    });
+    expect([recognised.ok, unknown.ok]).toEqual([false, false]);
+    const live = liveOf(s, board.id);
+    expect(live.doc.foreignIds.size).toBe(10); // every preserved object is still there
+    expect(live.doc.totalObjects).toBe(MAX);
+  });
+
+  it('an update that deletes and adds is judged on its net effect', async () => {
+    const s = await server();
+    const board = await boardWith(s, MAX);
+    const sender = await join(s, board.id);
+    const swap = changeOf(liveOf(s, board.id).doc, (r) => {
+      r.remove(['or0']);
+      writeObjects(r, [['replacement', rectFields(1e6)]]);
+    });
+    const res = await call<{ ok: boolean }>(sender, EVT.update, { update: swap });
+    expect(res.ok).toBe(true);
+    expect(liveOf(s, board.id).doc.totalObjects).toBe(MAX);
+  });
+
+  it('refuses a REST save that would merge into a live board past the limit', async () => {
+    const s = await server();
+    const board = await boardWith(s, MAX / 2 + 1); // prefix "or"
+    await join(s, board.id); // the board is now live
+    const put = (doc: BoardDoc) =>
+      fetch(`${s.url}/api/v1/boards/${board.id}/document`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          baseRevision: 0,
+          document: { format: 'yjs-v1', state: Buffer.from(doc.encodeState()).toString('base64') },
+        }),
+      });
+
+    const over = await put(bulkDoc(MAX / 2, 0, 'i')); // valid alone; the union is MAX + 1
+    expect(over.status).toBe(422);
+    expect(((await over.json()) as { error: { code: string } }).error.code).toBe(
+      'invalid_document',
+    );
+    const live = liveOf(s, board.id);
+    expect(live.doc.totalObjects).toBe(MAX / 2 + 1);
+    expect(live.dirty).toBe(false);
+    expect((await storedDoc(s, board.id)).totalObjects).toBe(MAX / 2 + 1);
+
+    const exact = await put(bulkDoc(MAX / 2 - 1, 0, 'i')); // lands exactly on the limit
+    expect(exact.status).toBe(200);
+    expect(live.doc.totalObjects).toBe(MAX);
+  });
+
+  it('a rebase onto a stored document that would exceed the limit is refused, not applied or trimmed', async () => {
+    const s = await server();
+    const board = await boardWith(s, 15_000); // prefix "or"
+    const room = await s.manager.acquire(board.id);
+    // Another writer stores 15,000 different objects. Alone it is valid; with the live board it is not.
+    const other = bulkDoc(15_000, 0, 'x');
+    const saved = await s.repo.saveDocument({
+      id: board.id,
+      baseRevision: room.revision,
+      state: other.encodeState(),
+      objectCount: 15_000,
+    });
+    expect(saved.status).toBe('saved');
+    const revision = saved.status === 'saved' ? saved.board.revision : -1;
+
+    const applied = s.manager.applyUntrusted(
+      room,
+      add(s, board.id, 'edit', rectFields(1e6)),
+      'test',
+    );
+    expect(applied.rejected).toBe(false); // the live board itself is fine
+    await s.manager.persist(room); // conflicts, tries to rebase, must refuse
+
+    expect(room.failures).toBeGreaterThan(0);
+    expect(room.dirty).toBe(true);
+    expect(room.doc.totalObjects).toBe(15_001); // the union was never applied or broadcast
+    expect(room.doc.has('xr0')).toBe(false);
+    const stored = await storedDoc(s, board.id);
+    expect((await s.repo.get(board.id))!.board.revision).toBe(revision); // nothing was written
+    expect(stored.totalObjects).toBe(15_000);
+    expect(stored.has('xr0')).toBe(true);
+    expect(stored.has('edit')).toBe(false);
+  });
+
+  it('never writes a document over a limit, whatever got it there', async () => {
+    const s = await server();
+    const board = await boardWith(s, MAX);
+    const room = await s.manager.acquire(board.id);
+    // Simulate a bug or a path that skipped the checks: put the document over the limit directly.
+    room.doc.applyUpdate(add(s, board.id, 'overflow', rectFields(1e6)), 'bug');
+    expect(room.doc.totalObjects).toBe(MAX + 1);
+    await s.manager.persist(room);
+    expect(room.failures).toBeGreaterThan(0);
+    const stored = await s.repo.get(board.id);
+    expect(stored!.board.revision).toBe(0);
+    expect((await storedDoc(s, board.id)).has('overflow')).toBe(false);
   });
 });

@@ -19,6 +19,15 @@ export const LIMITS = {
   maxCoordinate: 1_000_000,
   maxSize: 100_000,
   maxObjectsPerBoard: 20_000,
+  /**
+   * Objects of a type this build does not know are kept untouched, within three bounds: each one at
+   * most `maxForeignObjectBytes`, at most `maxForeignObjects` of them, and at most `maxForeignBytes`
+   * in total (2 MiB, half of the 4 MiB document limit, so preserved data can never crowd out the
+   * drawable content). A document over a bound is refused, never trimmed.
+   */
+  maxForeignObjects: 2_000,
+  maxForeignObjectBytes: 32_768,
+  maxForeignBytes: 2 * 1024 * 1024,
 } as const;
 
 const coord = z.number().finite().min(-LIMITS.maxCoordinate).max(LIMITS.maxCoordinate);
@@ -200,6 +209,55 @@ export type ProjectRefObject = z.infer<typeof projectRefSchema>;
 
 export type BoardObject = z.infer<typeof boardObjectSchema>;
 export type ObjectType = BoardObject['type'];
+
+/**
+ * Every object type this build understands. A Record (not a list) so that adding a type to the
+ * schema without adding it here is a compile error.
+ */
+const KNOWN_TYPE_FLAGS: Record<ObjectType, true> = {
+  rectangle: true,
+  ellipse: true,
+  line: true,
+  arrow: true,
+  freehand: true,
+  text: true,
+  sticky: true,
+  image: true,
+  projectRef: true,
+};
+export const KNOWN_OBJECT_TYPES: ReadonlySet<string> = new Set(Object.keys(KNOWN_TYPE_FLAGS));
+
+const FOREIGN_TYPE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+
+/**
+ * Forward compatibility. A board written by a NEWER build may contain an object type this build
+ * has never heard of. Such an object cannot be validated, drawn or edited here, but deleting it
+ * would destroy a newer user's work, so it is kept as opaque data instead. It is never rendered,
+ * never interpreted and never counted as drawable. Only the shape of the envelope is checked: a
+ * plain object whose `type` is a short identifier that is not one of ours, small enough to store.
+ * Objects of a KNOWN type are unaffected: they are still fully validated, and an invalid one is
+ * still rejected and purged.
+ */
+export function isPreservableForeignObject(raw: unknown): boolean {
+  return foreignObjectBytes(raw) !== null;
+}
+
+/**
+ * Size in bytes (UTF-8 JSON) of an object that is preservable foreign data, or null when it is not
+ * (see `isPreservableForeignObject`). This is the unit the aggregate `maxForeignBytes` is counted in.
+ */
+export function foreignObjectBytes(raw: unknown): number | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const type = (raw as { type?: unknown }).type;
+  if (typeof type !== 'string' || !FOREIGN_TYPE_NAME.test(type) || KNOWN_OBJECT_TYPES.has(type))
+    return null;
+  try {
+    const size = new TextEncoder().encode(JSON.stringify(raw)).length;
+    return size <= LIMITS.maxForeignObjectBytes ? size : null;
+  } catch {
+    return null;
+  }
+}
 
 /** An object before the document assigns its id and stacking order. */
 export type NewBoardObject = BoardObject extends infer T

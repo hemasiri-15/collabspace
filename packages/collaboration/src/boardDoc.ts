@@ -1,6 +1,8 @@
 import * as Y from 'yjs';
 import {
   createId,
+  foreignObjectBytes,
+  LIMITS,
   MAX_SLIDES,
   parseBoardObject,
   parsePageSpec,
@@ -18,6 +20,9 @@ export const REMOTE_ORIGIN = 'remote';
 export const REPAIR_ORIGIN = 'repair';
 
 type ObjectMap = Y.Map<unknown>;
+
+/** A document-wide limit: total object count, or preserved unknown-type data. */
+export type LimitBreach = 'objects' | 'foreign';
 
 /**
  * The shared board document.
@@ -60,6 +65,15 @@ export class BoardDoc {
 
   /** Ids whose stored data failed validation (kept for diagnostics). */
   readonly invalidIds = new Set<string>();
+  /**
+   * Ids of objects whose `type` this build does not know (written by a newer build). They are
+   * preserved untouched in the document but are not in `getObjects()`, so nothing here draws,
+   * selects or edits them. Unlike `invalidIds` they are never purged. Their total number and size
+   * are bounded instead: `foreignLimitsExceeded()` tells the caller to REFUSE the document.
+   */
+  readonly foreignIds = new Set<string>();
+  private readonly foreignSizes = new Map<string, number>();
+  private foreignTotal = 0;
 
   constructor(doc?: Y.Doc) {
     this.ownsDoc = !doc;
@@ -194,6 +208,9 @@ export class BoardDoc {
    * Remove objects whose stored data fails validation and return their ids. Used by the server
    * so malformed content from an untrusted client is deleted for everyone (as a normal CRDT
    * delete) instead of lingering. Not undoable: it uses the `repair` origin.
+   *
+   * Objects of an unknown type (`foreignIds`) are never removed here, however many there are: a
+   * valid object is not deleted to satisfy a limit. See `foreignLimitsExceeded`.
    */
   purgeInvalid(): string[] {
     const bad = [...this.invalidIds];
@@ -202,6 +219,126 @@ export class BoardDoc {
       for (const id of bad) this.objects.delete(id);
     }, REPAIR_ORIGIN);
     return bad;
+  }
+
+  /** Total size in bytes of the preserved unknown-type objects (UTF-8 JSON). */
+  get foreignBytes(): number {
+    return this.foreignTotal;
+  }
+
+  /**
+   * Objects in the whole document: recognised objects on every slide plus preserved unknown-type
+   * ones. Not the active-slide view of `getObjects()`. Objects that fail validation are not counted
+   * (they are purged).
+   */
+  get totalObjects(): number {
+    return this.cache.size + this.foreignIds.size;
+  }
+
+  /** True when the preserved unknown-type objects are more numerous or larger than the limits allow. */
+  foreignLimitsExceeded(): boolean {
+    return (
+      this.foreignIds.size > LIMITS.maxForeignObjects || this.foreignTotal > LIMITS.maxForeignBytes
+    );
+  }
+
+  /** Which document-wide limit this document is over, if any. Nothing is ever trimmed to fix it. */
+  limitBreach(): LimitBreach | null {
+    if (this.totalObjects > LIMITS.maxObjectsPerBoard) return 'objects';
+    if (this.foreignLimitsExceeded()) return 'foreign';
+    return null;
+  }
+
+  /**
+   * Would applying `update` push this document over a limit, and make it bigger than it is now?
+   * Answered on a scratch copy (this document and the update are merged there), so nothing here
+   * changes: the caller can refuse the update before it touches, broadcasts or persists anything.
+   * A document that is already over a limit (after a merge) may still shrink: only growth is refused.
+   */
+  wouldBreakLimits(update: Uint8Array): LimitBreach | null {
+    const scratch = new BoardDoc();
+    try {
+      scratch.applyUpdate(this.encodeState(), 'scratch');
+      scratch.applyUpdate(update, 'scratch');
+      const breach = scratch.limitBreach();
+      if (breach === 'objects') return scratch.totalObjects > this.totalObjects ? breach : null;
+      if (breach === 'foreign') {
+        const grew =
+          scratch.foreignTotal > this.foreignTotal ||
+          scratch.foreignIds.size > this.foreignIds.size;
+        return grew ? breach : null;
+      }
+      return null;
+    } finally {
+      scratch.destroy();
+    }
+  }
+
+  /**
+   * A cheap, conservative test for "could this update take the document over a limit?", used to
+   * decide whether the exact (and expensive) `wouldBreakLimits` is needed. It reads the update's own
+   * structure and never builds a copy of the document, so ordinary edits cost almost nothing even on
+   * a 20,000-object board. `false` means the update provably cannot breach a limit; `true` only means
+   * it might. It throws for bytes Yjs cannot decode, like `applyUpdate`.
+   *
+   * What can grow a limit: a new (or replaced) object at the top level of `objects`; a change of an
+   * object's `type` (a recognised object becoming an unknown-type one); an edit inside a preserved
+   * unknown-type object; and updates that wait on, or complete, other updates (pending structs).
+   */
+  mayBreakLimits(update: Uint8Array): boolean {
+    if (this.hasPendingUpdates()) return true;
+    const store = this.doc.store;
+    const known = (id: Y.ID) => Y.getState(store, id.client) > id.clock;
+    let topLevel = 0;
+    for (const struct of Y.decodeUpdate(update).structs) {
+      if (!(struct instanceof Y.Item)) return true; // gaps and the like: cannot reason about them
+      // Where this item lands. A decoded item names its parent only when it has no neighbours (the
+      // root key, or the id of the item that owns it); an edit of an existing field or object has
+      // neighbours instead, so look at the item it follows.
+      let atTopLevel = false; // directly in `objects`: a new or replacement object
+      let objectKey: string | null = null; // set when it is a field of the object stored under it
+      let field: string | null = null;
+      const parent = struct.parent as unknown;
+      if (parent === 'objects') {
+        atTopLevel = true;
+      } else if (typeof parent === 'object' && parent !== null && 'client' in parent) {
+        const id = parent as Y.ID;
+        if (!known(id)) continue; // fields of an object created by this same update (counted there)
+        const owner = Y.getItem(store, id) as Y.Item;
+        if (owner.parent === this.objects) objectKey = owner.parentSub;
+        field = struct.parentSub;
+      } else if (parent === null) {
+        const next = struct.origin ?? struct.rightOrigin;
+        if (!next || !known(next)) return true;
+        const sibling = Y.getItem(store, next) as Y.Item;
+        if (sibling.parent === this.objects) {
+          atTopLevel = true;
+        } else {
+          const holder = (sibling.parent as { _item?: Y.Item | null })._item;
+          if (holder && holder.parent === this.objects) objectKey = holder.parentSub;
+          field = sibling.parentSub;
+        }
+      } else {
+        return true;
+      }
+      if (atTopLevel) {
+        if (struct.content instanceof Y.ContentType) topLevel++;
+      } else if (objectKey !== null) {
+        // A field of an existing object. `type` decides whether it is recognised; a preserved
+        // object's size is itself a limit.
+        if (field === 'type' || this.foreignIds.has(objectKey)) return true;
+      }
+    }
+    return (
+      this.totalObjects + topLevel > LIMITS.maxObjectsPerBoard ||
+      this.foreignIds.size + topLevel > LIMITS.maxForeignObjects ||
+      this.foreignTotal + topLevel * LIMITS.maxForeignObjectBytes > LIMITS.maxForeignBytes
+    );
+  }
+
+  /** True while updates that depend on something not yet received are waiting inside the document. */
+  hasPendingUpdates(): boolean {
+    return this.doc.store.pendingStructs !== null || this.doc.store.pendingDs !== null;
   }
 
   bringToFront(ids: readonly string[]): void {
@@ -449,21 +586,47 @@ export class BoardDoc {
     this.listeners.forEach((l) => l());
   };
 
+  /** Record (size) or forget (null) an unknown-type object, keeping the running total exact. */
+  private setForeign(id: string, size: number | null): void {
+    this.foreignTotal -= this.foreignSizes.get(id) ?? 0;
+    if (size === null) {
+      this.foreignSizes.delete(id);
+      this.foreignIds.delete(id);
+    } else {
+      this.foreignSizes.set(id, size);
+      this.foreignIds.add(id);
+      this.foreignTotal += size;
+    }
+  }
+
   private refresh(id: string): void {
     const map = this.objects.get(id);
     if (!map) {
       this.cache.delete(id);
       this.invalidIds.delete(id);
+      this.setForeign(id, null);
       return;
     }
     // The map key is authoritative for identity; ignore any id stored inside the value.
-    const parsed = parseBoardObject({ ...map.toJSON(), id });
+    const raw = map.toJSON();
+    const parsed = parseBoardObject({ ...raw, id });
     if (parsed) {
       this.cache.set(id, parsed);
       this.invalidIds.delete(id);
+      this.setForeign(id, null);
     } else {
       this.cache.delete(id);
-      this.invalidIds.add(id);
+      // `__proto__` is refused outright: `toJSON()` would turn it into the prototype of `raw`, which
+      // JSON.stringify never counts, so the bytes it carries would escape the size limits.
+      const foreignSize = map.has('__proto__') ? null : foreignObjectBytes(raw);
+      if (foreignSize !== null) {
+        // A newer build's object type: keep the data, never draw or edit it.
+        this.setForeign(id, foreignSize);
+        this.invalidIds.delete(id);
+      } else {
+        this.invalidIds.add(id);
+        this.setForeign(id, null);
+      }
     }
   }
 }

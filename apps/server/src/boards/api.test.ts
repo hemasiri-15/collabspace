@@ -4,12 +4,14 @@ import { createServer, type Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { BoardDoc } from '@collabspace/collaboration';
+import { LIMITS } from '@collabspace/shared';
 import * as Y from 'yjs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../app';
 import { isSchemaCurrent, migrate, MIGRATIONS_DIR } from '../db/migrate';
 import { createPool } from '../db/pool';
 import { createLogger } from '../logger';
+import { bulkDoc } from '../testing/bulk';
 import {
   ALL_OBJECTS,
   buildDoc,
@@ -318,6 +320,188 @@ describe('project kinds', () => {
     restored.applyUpdate(new Uint8Array(Buffer.from(loaded.body.document.state, 'base64')));
     expect(restored.getPage()).toEqual(page);
     expect(loaded.body.board.revision).toBe(0);
+  });
+});
+
+describe('forward compatibility over the REST API', () => {
+  it('stores and returns objects of an unknown type and unknown fields untouched', async () => {
+    const d = buildDoc();
+    d.doc.transact(() => {
+      const objects = d.doc.getMap<Y.Map<unknown>>('objects');
+      const future = new Y.Map<unknown>();
+      future.set('type', 'hologram');
+      future.set('intensity', 0.8);
+      objects.set('future-object', future);
+      const first = [...objects.keys()].find((k) => k !== 'future-object')!;
+      objects.get(first)!.set('futureTint', '#f00');
+    });
+    const created = await call('POST', '/api/v1/boards', {
+      title: 'From a newer build',
+      document: doc(d),
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.board.id;
+    const loaded = await call('GET', `/api/v1/boards/${id}`);
+    expect(loaded.status).toBe(200);
+    const restored = new BoardDoc();
+    restored.applyUpdate(new Uint8Array(Buffer.from(loaded.body.document.state, 'base64')));
+    const objects = restored.doc.getMap<Y.Map<unknown>>('objects');
+    expect(objects.get('future-object')?.toJSON()).toMatchObject({
+      type: 'hologram',
+      intensity: 0.8,
+    });
+    expect(
+      [...objects.values()].some(
+        (m) => (m.toJSON() as { futureTint?: string }).futureTint === '#f00',
+      ),
+    ).toBe(true);
+    expect(restored.invalidIds.size).toBe(0);
+
+    // A later ordinary save (an edit to a known object) keeps them as well.
+    restored.update(restored.getObjects()[0]!.id, { x: 123 });
+    const saved = await call('PUT', `/api/v1/boards/${id}/document`, {
+      baseRevision: 0,
+      document: doc(restored),
+    });
+    expect(saved.status).toBe(200);
+    const again = await call('GET', `/api/v1/boards/${id}`);
+    const final = new BoardDoc();
+    final.applyUpdate(new Uint8Array(Buffer.from(again.body.document.state, 'base64')));
+    expect(final.doc.getMap<Y.Map<unknown>>('objects').has('future-object')).toBe(true);
+  });
+});
+
+describe('aggregate limit on unknown-type objects over the REST API', () => {
+  const withBulky = (count: number) => {
+    const d = buildDoc();
+    d.doc.transact(() => {
+      const objects = d.doc.getMap<Y.Map<unknown>>('objects');
+      for (let i = 0; i < count; i++) {
+        const m = new Y.Map<unknown>();
+        m.set('type', 'hologram');
+        m.set('payload', 'x'.repeat(30_000));
+        objects.set(`future-${i}`, m);
+      }
+    });
+    return d;
+  };
+
+  it('stores a document that stays below the limit, unknown objects included', async () => {
+    const created = await call('POST', '/api/v1/boards', {
+      title: 'Below the limit',
+      document: doc(withBulky(60)),
+    });
+    expect(created.status).toBe(201);
+    const loaded = await call('GET', `/api/v1/boards/${created.body.board.id}`);
+    const restored = new BoardDoc();
+    restored.applyUpdate(new Uint8Array(Buffer.from(loaded.body.document.state, 'base64')));
+    expect(restored.foreignIds.size).toBe(60);
+  });
+
+  it('rejects a new document over the limit with 422 and creates nothing', async () => {
+    const before = await call('GET', '/api/v1/boards?limit=50');
+    const r = await call('POST', '/api/v1/boards', {
+      title: 'Over the limit',
+      document: doc(withBulky(70)),
+    });
+    expect(r.status).toBe(422);
+    expect(r.body.error.code).toBe('invalid_document');
+    const after = await call('GET', '/api/v1/boards?limit=50');
+    expect(after.body.items).toHaveLength(before.body.items.length);
+  });
+
+  it('rejects a save that would push a stored board over the limit and leaves it unchanged', async () => {
+    const created = await call('POST', '/api/v1/boards', {
+      title: 'Grows too much',
+      document: doc(withBulky(60)),
+    });
+    const id = created.body.board.id;
+    const grown = new BoardDoc();
+    grown.applyUpdate(withBulky(60).encodeState());
+    grown.doc.transact(() => {
+      const objects = grown.doc.getMap<Y.Map<unknown>>('objects');
+      for (let i = 0; i < 20; i++) {
+        const m = new Y.Map<unknown>();
+        m.set('type', 'hologram');
+        m.set('payload', 'y'.repeat(30_000));
+        objects.set(`more-${i}`, m);
+      }
+    });
+    const r = await call('PUT', `/api/v1/boards/${id}/document`, {
+      baseRevision: 0,
+      document: doc(grown),
+    });
+    expect(r.status).toBe(422);
+    const loaded = await call('GET', `/api/v1/boards/${id}`);
+    expect(loaded.body.board.revision).toBe(0);
+    const restored = new BoardDoc();
+    restored.applyUpdate(new Uint8Array(Buffer.from(loaded.body.document.state, 'base64')));
+    expect(restored.foreignIds.size).toBe(60);
+  });
+});
+
+describe('total object limit over the REST API', { timeout: 60_000 }, () => {
+  const MAX = LIMITS.maxObjectsPerBoard;
+  const count = async () => (await call('GET', '/api/v1/boards?limit=100')).body.items.length;
+
+  it('creates a board at exactly the limit and refuses one above it, creating nothing', async () => {
+    const ok = await call('POST', '/api/v1/boards', {
+      title: 'At limit',
+      document: doc(bulkDoc(MAX)),
+    });
+    expect(ok.status).toBe(201);
+    expect(ok.body.board.objectCount).toBe(MAX);
+
+    const before = await count();
+    const r = await call('POST', '/api/v1/boards', {
+      title: 'Over',
+      document: doc(bulkDoc(MAX + 1)),
+    });
+    expect(r.status).toBe(422);
+    expect(r.body.error.code).toBe('invalid_document');
+    expect(r.body.error.details).toEqual({ maxObjects: MAX });
+    expect(JSON.stringify(r.body)).not.toMatch(/stack|SELECT|INSERT|at .*\.ts/);
+    expect(await count()).toBe(before);
+  });
+
+  it('counts unknown-type objects towards the limit', async () => {
+    const fits = await call('POST', '/api/v1/boards', {
+      title: 'Mixed, at limit',
+      document: doc(bulkDoc(MAX - 5, 5)),
+    });
+    expect(fits.status).toBe(201);
+    const over = await call('POST', '/api/v1/boards', {
+      title: 'Mixed, over',
+      document: doc(bulkDoc(MAX - 5, 6)),
+    });
+    expect(over.status).toBe(422);
+  });
+
+  it('refuses a save whose merge with the stored board is over the limit, leaving it unchanged', async () => {
+    const created = await call('POST', '/api/v1/boards', {
+      title: 'Half full',
+      document: doc(bulkDoc(MAX / 2 + 1, 0, 's')),
+    });
+    const id = created.body.board.id;
+    const r = await call('PUT', `/api/v1/boards/${id}/document`, {
+      baseRevision: 0,
+      document: doc(bulkDoc(MAX / 2, 0, 'i')), // valid on its own; the union is MAX + 1
+    });
+    expect(r.status).toBe(422);
+    const loaded = await call('GET', `/api/v1/boards/${id}`);
+    expect(loaded.body.board.revision).toBe(0);
+    expect(loaded.body.board.objectCount).toBe(MAX / 2 + 1);
+    const restored = new BoardDoc();
+    restored.applyUpdate(new Uint8Array(Buffer.from(loaded.body.document.state, 'base64')));
+    expect(restored.totalObjects).toBe(MAX / 2 + 1);
+
+    // A save that lands exactly on the limit is accepted.
+    const exact = await call('PUT', `/api/v1/boards/${id}/document`, {
+      baseRevision: 0,
+      document: doc(bulkDoc(MAX / 2 - 1, 0, 'i')),
+    });
+    expect(exact.status).toBe(200);
+    expect(exact.body.board.objectCount).toBe(MAX);
   });
 });
 

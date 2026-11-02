@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, createId, parseBoardObject } from './objects';
+import {
+  KNOWN_OBJECT_TYPES,
+  LIMITS,
+  createId,
+  isPreservableForeignObject,
+  parseBoardObject,
+} from './objects';
 
 const rect = {
   id: 'a',
@@ -90,5 +96,52 @@ describe('projectRef', () => {
     expect(parseBoardObject(noId)).toBeNull();
     expect(parseBoardObject({ ...ref, width: -1 })).toBeNull();
     expect(parseBoardObject({ ...ref, title: 'x'.repeat(121) })).toBeNull();
+  });
+});
+
+describe('isPreservableForeignObject (forward compatibility)', () => {
+  it('accepts a plain object of a type this build does not know', () => {
+    expect(isPreservableForeignObject({ type: 'hologram', x: 1 })).toBe(true);
+    expect(isPreservableForeignObject({ type: 'vector-path_2', d: 'M0 0' })).toBe(true);
+  });
+
+  it('never accepts a type this build knows, valid or not', () => {
+    for (const type of KNOWN_OBJECT_TYPES)
+      expect(isPreservableForeignObject({ type, x: 'broken' })).toBe(false);
+    expect([...KNOWN_OBJECT_TYPES].sort()).toEqual(
+      [
+        'arrow',
+        'ellipse',
+        'freehand',
+        'image',
+        'line',
+        'projectRef',
+        'rectangle',
+        'sticky',
+        'text',
+      ].sort(),
+    );
+  });
+
+  it('rejects unsafe or malformed envelopes', () => {
+    for (const bad of [
+      null,
+      undefined,
+      'hologram',
+      42,
+      [],
+      {},
+      { type: 7 },
+      { type: '' },
+      { type: '__proto__' },
+      { type: 'constructor prototype' },
+      { type: 'a'.repeat(33) },
+      { type: 'hologram', blob: 'x'.repeat(LIMITS.maxForeignObjectBytes) },
+    ])
+      expect(isPreservableForeignObject(bad)).toBe(false);
+  });
+
+  it('does not change validation: unknown types still fail parseBoardObject', () => {
+    expect(parseBoardObject({ id: 'a', z: 1, type: 'hologram' })).toBeNull();
   });
 });

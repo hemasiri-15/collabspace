@@ -192,7 +192,15 @@ export function attachRealtime(http: HttpServer, opts: RealtimeOptions): Realtim
         return reply({ ok: false, code: 'invalid' });
       }
       try {
-        const { purged } = manager.applyUntrusted(member.room, parsed.data.update, socket.id);
+        const { purged, rejected } = manager.applyUntrusted(
+          member.room,
+          parsed.data.update,
+          socket.id,
+        );
+        if (rejected) {
+          strike('update would exceed a document limit');
+          return reply({ ok: false, code: 'invalid' });
+        }
         if (purged > 0) strike(`update contained ${purged} invalid object(s)`);
         reply({ ok: true, seq: member.room.seq });
       } catch {
