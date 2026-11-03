@@ -84,18 +84,35 @@ describe('dashboard', () => {
   it('shows an empty state offering samples that are copied into real boards', async () => {
     renderAt('/');
     expect(await screen.findByRole('heading', { name: /no boards yet/i })).toBeInTheDocument();
+
     await userEvent.click(
-      screen.getByRole('button', { name: new RegExp(SAMPLE_BOARDS[0]!.title) }),
+      screen.getByRole('button', { name: `Use template ${SAMPLE_BOARDS[0]!.title}` }),
     );
+
+    expect(await screen.findByText(SAMPLE_BOARDS[0]!.description)).toBeInTheDocument();
+    expect(api.rows.size).toBe(0);
+
+    await userEvent.click(screen.getByRole('button', { name: /use this template/i }));
     await screen.findByRole('img', { name: /board canvas/i });
+
     expect([...api.rows.values()].map((r) => r.summary.title)).toEqual([SAMPLE_BOARDS[0]!.title]);
     expect([...api.rows.values()][0]!.summary.objectCount).toBeGreaterThan(5);
   });
 
-  it('creates a template board as a saved project of its own', async () => {
+  it('previews a template before creating it as a saved project', async () => {
     renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: 'Use template Mind map' }));
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Use template Mind map' }),
+    );
+
+    expect(await screen.findByText('A central idea with six branches to fill in.')).toBeInTheDocument();
+    expect(api.rows.size).toBe(0);
+
+    await userEvent.click(screen.getByRole('button', { name: /use this template/i }));
+
     await screen.findByRole('img', { name: /board canvas/i });
+
     const [row] = [...api.rows.values()];
     expect(row!.summary).toMatchObject({ title: 'Mind map', kind: 'whiteboard' });
     expect(row!.summary.objectCount).toBeGreaterThan(10);

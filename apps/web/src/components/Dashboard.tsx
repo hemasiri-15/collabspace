@@ -11,6 +11,7 @@ import { templateDocumentPayload } from '../templates/instantiate';
 import { describeError, useBoards } from '../persistence/useBoards';
 import { BoardCard } from './BoardCard';
 import { BoardThumbnail } from './BoardThumbnail';
+import { TemplatePreviewDialog } from './TemplatePreviewDialog';
 import { BrandMark } from './BrandMark';
 import { ThemeToggle } from './ThemeToggle';
 import { icons } from './icons';
@@ -31,6 +32,7 @@ export function Dashboard() {
   const query = useDebounced(search.trim(), 250);
   const { state, reload, loadMore, rename, remove } = useBoards(query);
   const [category, setCategory] = useState<TemplateCategory | 'all'>('all');
+  const [selectedTemplate, setSelectedTemplate] = useState<TemplateDefinition | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -55,11 +57,15 @@ export function Dashboard() {
   /** Builds a fresh, validated copy of the template and saves it as the user's own board. */
   const createFromTemplate = (template: TemplateDefinition) =>
     guarded(async () => {
-      const board = await api.create({
-        title: template.name,
-        document: templateDocumentPayload(template),
-      });
-      navigate(`/board/${board.id}`);
+      try {
+        const board = await api.create({
+          title: template.name,
+          document: templateDocumentPayload(template),
+        });
+        navigate(`/board/${board.id}`);
+      } finally {
+        setSelectedTemplate(null);
+      }
     });
 
   const shown = TEMPLATES.filter((t) => category === 'all' || t.category === category);
@@ -147,7 +153,7 @@ export function Dashboard() {
                 <button
                   type="button"
                   className="card card-button"
-                  onClick={() => createFromTemplate(t)}
+                  onClick={() => setSelectedTemplate(t)}
                   disabled={busy}
                   aria-label={`Use template ${t.name}`}
                 >
@@ -228,6 +234,13 @@ export function Dashboard() {
           )}
         </section>
       </main>
-    </div>
-  );
+
+      <TemplatePreviewDialog
+	template={selectedTemplate}
+	busy={busy}
+	onClose={() => setSelectedTemplate(null)}
+	onUseTemplate={createFromTemplate}
+      />
+     </div>
+   );
 }

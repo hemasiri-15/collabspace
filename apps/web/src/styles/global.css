@@ -1078,3 +1078,46 @@ kbd {
 .inspector-actions + .inspector-actions {
   margin-top: var(--space-2);
 }
+
+/* ---------- Template preview dialog ---------- */
+.template-preview-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.template-preview-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(200px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.template-preview-image {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.template-preview-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.template-preview-details p {
+  margin: 0;
+}
+
+.template-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+@media (max-width: 600px) {
+  .template-preview-content {
+    grid-template-columns: 1fr;
+  }
+}
