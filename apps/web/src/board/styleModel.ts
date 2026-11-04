@@ -14,12 +14,25 @@ export interface Swatch {
 /** `auto` follows the theme; the rest are mid-tones that read on both dark and light canvases. */
 export const STROKE_SWATCHES: readonly Swatch[] = [
   { value: 'auto', label: 'Auto (follows theme)' },
+  { value: '#ef4444', label: 'Red' },
+  { value: '#f97316', label: 'Orange' },
   { value: '#14b8a6', label: 'Teal' },
   { value: '#3b82f6', label: 'Blue' },
   { value: '#8b5cf6', label: 'Violet' },
   { value: '#f43f5e', label: 'Rose' },
   { value: '#f59e0b', label: 'Amber' },
+  { value: '#84cc16', label: 'Lime' },
+  { value: '#eab308', label: 'Yellow' },
   { value: '#22c55e', label: 'Green' },
+  { value: '#06b6d4', label: 'Cyan' },
+  { value: '#6366f1', label: 'Indigo' },
+  { value: '#d946ef', label: 'Magenta' },
+  { value: '#ec4899', label: 'Pink' },
+  { value: '#ffffff', label: 'White' },
+  { value: '#d1d5db', label: 'Light gray' },
+  { value: '#6b7280', label: 'Gray' },
+  { value: '#374151', label: 'Dark gray' },
+  { value: '#111827', label: 'Black' },
 ];
 
 export const FILL_SWATCHES: readonly Swatch[] = [

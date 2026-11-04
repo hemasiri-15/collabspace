@@ -13,6 +13,8 @@ import {
   strokeOf,
   strokePatch,
   strokeWidthPatch,
+  FILL_SWATCHES,
+  STROKE_SWATCHES,
   textColorPatch,
 } from './styleModel';
 
@@ -143,5 +145,29 @@ describe('gradient patches', () => {
 
   it('only offers presets the shared schema accepts', () => {
     for (const g of GRADIENT_PRESETS) expect(isValidGradient(g.value), g.label).toBe(true);
+  });
+});
+describe('colour swatches', () => {
+  it('offers 20 labelled stroke colours including Auto', () => {
+    expect(STROKE_SWATCHES).toHaveLength(20);
+    expect(STROKE_SWATCHES[0]).toEqual({
+      value: 'auto',
+      label: 'Auto (follows theme)',
+    });
+
+    expect(new Set(STROKE_SWATCHES.map((s) => s.value)).size).toBe(20);
+
+    for (const swatch of STROKE_SWATCHES) {
+      expect(swatch.label.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('offers all stroke colours as fill options except Auto', () => {
+    expect(FILL_SWATCHES[0]).toEqual({
+      value: 'transparent',
+      label: 'No fill',
+    });
+
+    expect(FILL_SWATCHES.slice(1)).toEqual(STROKE_SWATCHES.slice(1));
   });
 });
