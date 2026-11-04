@@ -4,6 +4,7 @@ import type { BoardSummary } from '@collabspace/shared';
 import { base64ToBytes } from '../api/base64';
 import { ApiError, NetworkError } from '../api/boardsApi';
 import { useBoardsApi } from '../api/BoardsApiContext';
+import { createBoardStorage } from './boardStorage';
 
 export type LoadState =
   | { status: 'loading' }
@@ -12,58 +13,141 @@ export type LoadState =
   | { status: 'unreadable'; message: string }
   | { status: 'error'; message: string; offline: boolean };
 
-/**
- * Fetches a board and hydrates a fresh BoardDoc from the saved Yjs state.
- * The doc is built once per load; reloading builds a new one (and so a new undo history).
- */
-export function useBoardLoader(boardId: string): { state: LoadState; reload: () => void } {
+export function useBoardLoader(boardId: string): {
+  state: LoadState;
+  reload: () => void;
+} {
   const api = useBoardsApi();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
+    let cancelled = false;
+    let doc: BoardDoc | null = null;
+    let storage: ReturnType<typeof createBoardStorage> | null = null;
+
     setState({ status: 'loading' });
-    api
-      .get(boardId, controller.signal)
-      .then(({ board, document }) => {
-        if (controller.signal.aborted) return;
-        // Only whiteboards have an editor today; other kinds need their own editor.
-        if (board.kind !== 'whiteboard') {
-          setState({
-            status: 'unreadable',
-            message: `This is a "${board.kind}" project, which this version cannot open.`,
-          });
-          return;
+
+    async function load() {
+      try {
+        const currentDoc = new BoardDoc();
+        doc = currentDoc;
+
+        const currentStorage = createBoardStorage(boardId, currentDoc);
+        storage = currentStorage;
+
+        // Restore local updates before loading the server state.
+        await currentStorage.whenSynced();
+
+        if (cancelled) return;
+
+        try {
+          const { board, document } = await api.get(
+            boardId,
+            controller.signal,
+          );
+
+          if (cancelled) return;
+
+          if (board.kind !== 'whiteboard') {
+            setState({
+              status: 'unreadable',
+              message: `This is a "${board.kind}" project, which this version cannot open.`,
+            });
+            return;
+          }
+
+          // Merge server state with the restored local state.
+          currentDoc.applyUpdate(base64ToBytes(document.state), 'storage');
+          currentDoc.clearHistory();
+
+          // Caching failure should not prevent online access.
+          try {
+            await currentStorage.saveBoardSummary(board);
+          } catch {
+            // Continue with the server-loaded board.
+          }
+
+          if (cancelled) return;
+
+          setState({ status: 'ready', board, doc: currentDoc });
+        } catch (err) {
+          if (cancelled) return;
+
+          if (err instanceof NetworkError) {
+            let cachedBoard: BoardSummary | null = null;
+
+            try {
+              cachedBoard = await currentStorage.getBoardSummary();
+            } catch {
+              // No usable cached metadata is available.
+            }
+
+            if (cancelled) return;
+
+            if (cachedBoard?.kind === 'whiteboard') {
+              currentDoc.clearHistory();
+              setState({
+                status: 'ready',
+                board: cachedBoard,
+                doc: currentDoc,
+              });
+              return;
+            }
+          }
+
+          if (
+            err instanceof ApiError &&
+            (err.status === 404 || err.code === 'validation_failed')
+          ) {
+            setState({ status: 'not-found' });
+          } else if (
+            err instanceof ApiError &&
+            err.code === 'unsupported_document'
+          ) {
+            setState({ status: 'unreadable', message: err.message });
+          } else {
+            setState({
+              status: 'error',
+              offline: err instanceof NetworkError,
+              message:
+                err instanceof NetworkError
+                  ? 'Cannot reach the server and no offline copy is available.'
+                  : err instanceof ApiError
+                    ? err.message
+                    : 'Something went wrong while loading the board.',
+            });
+          }
         }
-        const doc = new BoardDoc();
-        // 'storage' origin: loading must not count as an edit or enter undo history.
-        doc.applyUpdate(base64ToBytes(document.state), 'storage');
-        doc.clearHistory();
-        setState({ status: 'ready', board, doc });
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        if (err instanceof ApiError && (err.status === 404 || err.code === 'validation_failed')) {
-          setState({ status: 'not-found' });
-        } else if (err instanceof ApiError && err.code === 'unsupported_document') {
-          setState({ status: 'unreadable', message: err.message });
-        } else {
+      } catch {
+        if (!cancelled) {
           setState({
             status: 'error',
-            offline: err instanceof NetworkError,
-            message:
-              err instanceof NetworkError
-                ? 'Cannot reach the server. Check that it is running.'
-                : err instanceof ApiError
-                  ? err.message
-                  : 'Something went wrong while loading the board.',
+            offline: true,
+            message: 'Could not restore the board from browser storage.',
           });
         }
-      });
-    return () => controller.abort();
+      }
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+
+      if (storage) {
+        void storage.destroy().catch(() => {}).finally(() => {
+          doc?.destroy();
+        });
+      } else {
+        doc?.destroy();
+      }
+    };
   }, [api, boardId, attempt]);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
+
   return { state, reload };
 }
