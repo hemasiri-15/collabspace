@@ -177,6 +177,15 @@ describe('dashboard', () => {
     expect(
       await screen.findByRole('link', { name: 'Offline roadmap' }),
     ).toBeInTheDocument();
+    expect(screen.getByText(/offline mode — showing boards saved on this device/i)).toBeInTheDocument();
+
+    api.offline = false;
+    window.dispatchEvent(new Event('online'));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/offline mode/i)).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('link', { name: 'Offline roadmap' })).toBeInTheDocument();
   });
 
   it('renames a board and shows the server-confirmed title', async () => {

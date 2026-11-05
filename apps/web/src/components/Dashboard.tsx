@@ -176,6 +176,12 @@ export function Dashboard() {
             <h2 id="projects-title">{searching ? `Results for “${query}”` : 'Recent projects'}</h2>
           </div>
 
+          {state.status === 'ready' && state.source === 'cache' && (
+            <div className="banner" role="status">
+              <span>Offline mode — showing boards saved on this device.</span>
+            </div>
+          )}
+
           {state.status === 'loading' && (
             <p className="muted" role="status">
               Loading boards…

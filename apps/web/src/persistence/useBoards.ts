@@ -7,7 +7,7 @@ import { getCachedBoards, removeCachedBoard, updateCachedBoard } from './boardIn
 export type ListState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; items: BoardSummary[]; nextCursor: string | null; loadingMore: boolean };
+  | { status: 'ready'; items: BoardSummary[]; nextCursor: string | null; loadingMore: boolean; source: 'server' | 'cache' };
 
 export function describeError(err: unknown): string {
   if (err instanceof NetworkError) return 'Cannot reach the server. Check that it is running.';
@@ -37,6 +37,7 @@ export function useBoards(query = '') {
           items: page.items,
           nextCursor: page.nextCursor,
           loadingMore: false,
+          source: 'server',
         });
       })
       .catch((err: unknown) => {
@@ -54,6 +55,7 @@ export function useBoards(query = '') {
               items: cached,
               nextCursor: null,
               loadingMore: false,
+              source: 'cache',
             });
             return;
           }
@@ -63,6 +65,12 @@ export function useBoards(query = '') {
       });
     return () => controller.abort();
   }, [api, attempt, query]);
+
+  useEffect(() => {
+    const handleOnline = () => setAttempt((n) => n + 1);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
 
@@ -79,6 +87,7 @@ export function useBoards(query = '') {
               items: [...s.items, ...page.items.filter((b) => !s.items.some((x) => x.id === b.id))],
               nextCursor: page.nextCursor,
               loadingMore: false,
+              source: s.source,
             }
           : s,
       );
