@@ -5,6 +5,7 @@ import { base64ToBytes } from '../api/base64';
 import { ApiError, NetworkError } from '../api/boardsApi';
 import { useBoardsApi } from '../api/BoardsApiContext';
 import { createBoardStorage } from './boardStorage';
+import { saveCachedBoard } from './boardIndex';
 
 export type LoadState =
   | { status: 'loading' }
@@ -68,6 +69,8 @@ export function useBoardLoader(boardId: string): {
           } catch {
             // Continue with the server-loaded board.
           }
+
+          saveCachedBoard(board);
 
           if (cancelled) return;
 

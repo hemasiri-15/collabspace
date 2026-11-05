@@ -162,6 +162,23 @@ describe('dashboard', () => {
     expect(await screen.findByRole('link', { name: 'Roadmap' })).toBeInTheDocument();
   });
 
+  it('shows previously opened boards when the server is offline', async () => {
+    const board = api.seed('Offline roadmap');
+    renderAt(`/board/${board.id}`);
+
+    await screen.findByRole('heading', { name: 'Offline roadmap' });
+    await waitFor(() => {
+      expect(localStorage.getItem('collabspace.cached-boards')).not.toBeNull();
+    });
+
+    api.offline = true;
+    renderAt('/');
+
+    expect(
+      await screen.findByRole('link', { name: 'Offline roadmap' }),
+    ).toBeInTheDocument();
+  });
+
   it('renames a board and shows the server-confirmed title', async () => {
     api.seed('Old name');
     renderAt('/');

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BoardSummary } from '@collabspace/shared';
 import { ApiError, NetworkError } from '../api/boardsApi';
 import { useBoardsApi } from '../api/BoardsApiContext';
+import { getCachedBoards, removeCachedBoard, updateCachedBoard } from './boardIndex';
 
 export type ListState =
   | { status: 'loading' }
@@ -40,6 +41,24 @@ export function useBoards(query = '') {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || mine !== generation.current) return;
+
+        if (err instanceof NetworkError) {
+          const needle = query.toLowerCase();
+          const cached = getCachedBoards().filter((board) =>
+            !needle || board.title.toLowerCase().includes(needle),
+          );
+
+          if (cached.length > 0) {
+            setState({
+              status: 'ready',
+              items: cached,
+              nextCursor: null,
+              loadingMore: false,
+            });
+            return;
+          }
+        }
+
         setState({ status: 'error', message: describeError(err) });
       });
     return () => controller.abort();
@@ -79,7 +98,9 @@ export function useBoards(query = '') {
 
   const rename = useCallback(
     async (id: string, title: string) => {
-      patchItem(await api.rename(id, title));
+      const board = await api.rename(id, title);
+      patchItem(board);
+      updateCachedBoard(board);
     },
     [api, patchItem],
   );
@@ -92,6 +113,7 @@ export function useBoards(query = '') {
         // Already gone is the outcome the user wanted.
         if (!(err instanceof ApiError && err.status === 404)) throw err;
       }
+      removeCachedBoard(id);
       setState((s) =>
         s.status === 'ready' ? { ...s, items: s.items.filter((b) => b.id !== id) } : s,
       );
