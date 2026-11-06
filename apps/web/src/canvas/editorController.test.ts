@@ -630,6 +630,18 @@ describe('read-only mode', () => {
     expect(ctl.isReadOnly).toBe(true);
   });
 
+  it('restores editing when read-only mode is disabled', () => {
+    const obj = doc.add(rectInput(100, 100));
+    ctl.setReadOnly(true);
+    expect(ctl.isReadOnly).toBe(true);
+
+    ctl.setReadOnly(false);
+    expect(ctl.isReadOnly).toBe(false);
+
+    drag([120, 120], [180, 180]);
+    expect(get(obj.id)).toMatchObject({ x: 160, y: 160 });
+  });
+
   it('blocks document-changing commands', () => {
     const obj = doc.add(rectInput(100, 100));
     ctl.session.select([obj.id]);
