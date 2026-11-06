@@ -671,6 +671,28 @@ describe('read-only mode', () => {
     expect(doc.getObjects()).toHaveLength(1);
   });
 
+  it('cancels an active text edit when read-only mode is enabled', () => {
+    const obj = doc.add({
+      type: 'text',
+      x: 100,
+      y: 100,
+      width: 100,
+      height: 30,
+      text: 'Original',
+      fontSize: 24,
+      color: 'auto',
+    });
+
+    ctl.startEdit(obj.id);
+    ctl.setEditText('Unsaved draft');
+    expect(ctl.session.getSnapshot().editing).not.toBeNull();
+
+    ctl.setReadOnly(true);
+
+    expect(ctl.session.getSnapshot().editing).toBeNull();
+    expect(get(obj.id)).toMatchObject({ text: 'Original' });
+  });
+
   it('cancels an active gesture when read-only mode is enabled', () => {
     const obj = doc.add(rectInput(100, 100));
     drag([120, 120], [120, 120]);
