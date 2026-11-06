@@ -382,6 +382,29 @@ describe('board page chrome', () => {
     });
   });
 
+  it('closes the collaboration inspector with Escape and updates expanded state', async () => {
+    await openWelcome();
+    const button = await screen.findByRole('button', { name: 'People (1)' });
+
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(button);
+    expect(await screen.findByRole('dialog', { name: 'Collaboration' })).toBeInTheDocument();
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Collaboration' })).not.toBeInTheDocument();
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('closes the collaboration inspector when clicking outside it', async () => {
+    await openWelcome();
+    await userEvent.click(await screen.findByRole('button', { name: 'People (1)' }));
+    expect(await screen.findByRole('dialog', { name: 'Collaboration' })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('heading', { name: 'Welcome tour' }));
+    expect(screen.queryByRole('dialog', { name: 'Collaboration' })).not.toBeInTheDocument();
+  });
+
   it('renders the editor chrome for a saved board', async () => {
     await openWelcome();
     expect(screen.getByRole('heading', { name: 'Welcome tour' })).toBeInTheDocument();
