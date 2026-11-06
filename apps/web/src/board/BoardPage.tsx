@@ -312,7 +312,11 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
         {doc.size === 0 && !session.editing && (
           <div className="empty-hint">
             <h2>A blank canvas</h2>
-            <p>Pick a tool on the left and drag to draw. Press ? for shortcuts.</p>
+            <p>
+              {isViewer
+                ? 'This board is empty. You have view-only access.'
+                : 'Pick a tool on the left and drag to draw. Press ? for shortcuts.'}
+            </p>
           </div>
         )}
       </main>

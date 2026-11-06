@@ -348,6 +348,20 @@ describe('board page chrome', () => {
     expect(screen.getByRole('group', { name: 'Zoom' })).toBeInTheDocument();
   });
 
+  it('shows a view-only message on an empty board for viewers', async () => {
+    hub.role = 'viewer';
+    const board = api.seed('Empty board');
+    renderAt(`/board/${board.id}`);
+
+    expect(
+      await screen.findByText(/this board is empty\. you have view-only access/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/pick a tool on the left and drag to draw/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Select' })).not.toBeInTheDocument();
+  });
+
   it('shows participant roles and live cursor and selection activity', async () => {
     const { board } = await openWelcome();
     await waitFor(() =>

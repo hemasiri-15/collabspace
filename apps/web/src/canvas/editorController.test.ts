@@ -684,4 +684,28 @@ describe('read-only mode', () => {
     expect(get(obj.id).y).toBe(100);
     expect(ctl.isGesturing).toBe(false);
   });
+
+  it('blocks document-changing keyboard shortcuts but allows selection', () => {
+    const a = doc.add(rectInput(100, 100));
+    const b = doc.add(rectInput(300, 100));
+    doc.clearHistory();
+    ctl.session.select([a.id]);
+    ctl.setReadOnly(true);
+
+    ctl.handleKey({ key: 'd', ctrlKey: true });
+    ctl.handleKey({ key: 'z', ctrlKey: true });
+    ctl.handleKey({ key: 'y', ctrlKey: true });
+    ctl.handleKey({ key: 'Delete' });
+    ctl.handleKey({ key: 'Backspace' });
+    ctl.handleKey({ key: 'ArrowRight' });
+    ctl.handleKey({ key: ']' });
+    ctl.handleKey({ key: '[' });
+
+    expect(doc.getObjects()).toHaveLength(2);
+    expect(get(a.id)).toMatchObject({ x: 100, y: 100 });
+    expect(get(b.id)).toMatchObject({ x: 300, y: 100 });
+
+    ctl.handleKey({ key: 'a', ctrlKey: true });
+    expect(ctl.session.selectedIds).toHaveLength(2);
+  });
 });
