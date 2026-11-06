@@ -1121,3 +1121,81 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+.collaboration-root {
+  position: relative;
+}
+
+.collaboration-menu {
+  right: 0;
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 80px));
+  overflow-y: auto;
+  z-index: 30;
+}
+
+.collaboration-menu h2 {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+
+.collaboration-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.collaboration-person {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.collaboration-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: white;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.collaboration-details {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+@media (max-width: 480px) {
+  .collaboration-menu {
+    position: fixed;
+    top: 60px;
+    right: 12px;
+  }
+}
+
+.collaboration-role {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.collaboration-role-editor {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.collaboration-role-viewer {
+  background: var(--surface-2);
+  color: var(--muted);
+}

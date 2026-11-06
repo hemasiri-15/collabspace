@@ -91,6 +91,7 @@ export class FakeRealtimeHub {
   /** When true, updates are applied but not persisted (the UI must not say "Saved"). */
   holdPersist = false;
   denyJoin = false;
+  role: Participant['role'] = 'editor';
   private rooms = new Map<string, Room>();
   private sockets = new Set<FakeSocket>();
   private colorIndex = 0;
@@ -149,9 +150,9 @@ export class FakeRealtimeHub {
     return room;
   }
 
-  private makeParticipant(name: string): Participant {
+  private makeParticipant(name: string, role: Participant['role'] = this.role): Participant {
     const color = PRESENCE_COLORS[this.colorIndex++ % PRESENCE_COLORS.length]!;
-    return { id: createId(), name, color, role: 'editor' };
+    return { id: createId(), name, color, role };
   }
 
   broadcast(room: Room, except: FakeSocket | null, event: string, payload: unknown) {
@@ -196,9 +197,9 @@ export class FakeRealtimeHub {
   }
 
   /** Add a scripted peer to a board's room (the board must exist). */
-  addPeer(boardId: string, name: string): FakePeer {
+  addPeer(boardId: string, name: string, role: Participant['role'] = this.role): FakePeer {
     const room = this.room(boardId)!;
-    const participant = this.makeParticipant(name);
+    const participant = this.makeParticipant(name, role);
     room.members.forEach((m) => m.fire(EVT.joined, participant));
     return new FakePeer(this, room, participant);
   }

@@ -337,6 +337,37 @@ describe('board page: loading and persistence', () => {
 });
 
 describe('board page chrome', () => {
+  it('shows a read-only interface for viewers', async () => {
+    hub.role = 'viewer';
+    const board = api.seedSample(SAMPLE_BOARDS[0]!);
+    renderAt('/board/' + board.id);
+    expect(await screen.findByText(/view-only access/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Welcome tour' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Welcome tour' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+    expect(screen.getByRole('group', { name: 'Zoom' })).toBeInTheDocument();
+  });
+
+  it('shows participant roles and live cursor and selection activity', async () => {
+    const { board } = await openWelcome();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'People (1)' })).toBeInTheDocument(),
+    );
+    const peer = hub.addPeer(board.id, 'Alex', 'viewer');
+    peer.cursor(120, 180);
+    peer.selection(['object-1', 'object-2']);
+
+    const peopleButton = await screen.findByRole('button', { name: /people \(2\)/i });
+    await userEvent.click(peopleButton);
+    const dialog = await screen.findByRole('dialog', { name: 'Collaboration' });
+
+    expect(within(dialog).getByText('Alex')).toBeInTheDocument();
+    expect(within(dialog).getByText('Viewer')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dialog).getByText(/Cursor active.*2\s+selected/)).toBeInTheDocument();
+    });
+  });
+
   it('renders the editor chrome for a saved board', async () => {
     await openWelcome();
     expect(screen.getByRole('heading', { name: 'Welcome tour' })).toBeInTheDocument();

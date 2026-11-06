@@ -6,6 +6,7 @@ import { useBoardsApi } from '../api/BoardsApiContext';
 import { loadDisplayName, useSocketFactory } from '../collab/RealtimeContext';
 import { useCollabSnapshot } from '../collab/useCollab';
 import { Participants, ShareMenu, SyncStatus } from '../components/CollabBar';
+import { CollaborationInspector } from '../components/CollaborationInspector';
 import { RemoteCursors } from '../components/RemoteCursors';
 import { screenToWorld } from '../canvas/viewport';
 import { useBoardLoader } from '../persistence/useBoardLoader';
@@ -111,6 +112,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
     return () => collab.stop();
   }, [collab]);
   const live = useCollabSnapshot(collab);
+  const isViewer = live.you?.role === 'viewer';
   useEffect(() => {
     if (live.title) setTitle(live.title); // remote renames
   }, [live.title]);
@@ -125,6 +127,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
   }, [collab]);
 
   const rename = async (next: string) => {
+    if (isViewer) return;
     setNotice(null);
     try {
       const updated = await api.rename(board.id, next);
@@ -149,6 +152,10 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
         requestTool: (t) => dispatch(toolSelected(t)),
       }),
   );
+
+  useEffect(() => {
+    controller.setReadOnly(isViewer);
+  }, [controller, isViewer]);
 
   const palette = canvasPalettes[theme];
   useCanvas({ canvasRef, doc, store, controller, palette, tool });
@@ -202,14 +209,14 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           {icons.back}
         </Link>
         <BrandMark size={24} />
-        <EditableTitle title={title} onRename={rename} />
+        <EditableTitle title={title} onRename={rename} readOnly={isViewer} />
         <SyncStatus collab={collab} />
         <div className="topbar-spacer" />
         <button
           type="button"
           className="icon-btn"
           onClick={() => controller.undo()}
-          disabled={!canUndo}
+          disabled={isViewer || !canUndo}
           aria-label="Undo"
           title="Undo (Ctrl/⌘+Z)"
         >
@@ -219,13 +226,14 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           type="button"
           className="icon-btn"
           onClick={() => controller.redo()}
-          disabled={!canRedo}
+          disabled={isViewer || !canRedo}
           aria-label="Redo"
           title="Redo (Ctrl/⌘+Shift+Z)"
         >
           {icons.redo}
         </button>
         <Participants collab={collab} />
+        <CollaborationInspector collab={collab} />
         <ExportMenu onExportSvg={exportSvg} onExportJson={exportJson} />
         <button
           type="button"
@@ -259,6 +267,11 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           </Link>
         </div>
       )}
+      {isViewer && (
+        <div className="banner" role="status">
+          You have view-only access. Editing is disabled.
+        </div>
+      )}
       {live.connection === 'denied' && (
         <div className="banner banner-error" role="alert">
           <span>{live.message ?? "You don't have access to edit this board."}</span>
@@ -282,10 +295,10 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           aria-label={`${title} board canvas with ${doc.size} objects`}
         />
         <RemoteCursors collab={collab} store={store} doc={doc} />
-        <ToolRail active={tool} onSelect={(t) => dispatch(toolSelected(t))} />
+        {!isViewer && <ToolRail active={tool} onSelect={(t) => dispatch(toolSelected(t))} />}
         <ZoomControls store={store} onFit={fit} />
-        <TextEditorOverlay controller={controller} store={store} ink={palette.ink} />
-        {!session.editing && (
+        {!isViewer && <TextEditorOverlay controller={controller} store={store} ink={palette.ink} />}
+        {!isViewer && !session.editing && (
           <Inspector
             objects={selected}
             onPatch={(entries) => doc.updateMany(entries)}

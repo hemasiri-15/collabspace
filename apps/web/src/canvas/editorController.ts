@@ -132,6 +132,7 @@ export class EditorController {
   private marquee: Rect | null = null;
   private pending: BoardObject | null = null;
   private editText = '';
+  private readOnly = false;
   private readonly listeners = new Set<() => void>();
   private readonly cleanups: Array<() => void> = [];
 
@@ -161,6 +162,7 @@ export class EditorController {
   // ------------------------------------------------------------ pointer input
 
   pointerDown(p: PointerInput): void {
+    if (this.readOnly && this.getTool() !== 'select') return;
     if (this.session.getSnapshot().editing) {
       this.commitEdit();
       // The click that ends an edit only ends the edit. (Committing may also request a tool
@@ -283,7 +285,22 @@ export class EditorController {
     return this.gesture !== null;
   }
 
+  get isReadOnly(): boolean {
+    return this.readOnly;
+  }
+
+  setReadOnly(readOnly: boolean): void {
+    if (this.readOnly === readOnly) return;
+    this.readOnly = readOnly;
+    if (readOnly) {
+      this.cancelGesture();
+      this.cancelEdit();
+    }
+    this.notify();
+  }
+
   doubleClick(p: Point): void {
+    if (this.readOnly) return;
     const tool = this.getTool();
     if (tool !== 'select' && tool !== 'text' && tool !== 'sticky') return;
     const hit = hitTestAt(this.doc.getObjects(), this.toWorld(p), this.tolerance());
@@ -382,11 +399,13 @@ export class EditorController {
   // ----------------------------------------------------------------- commands
 
   undo(): boolean {
+    if (this.readOnly) return false;
     this.cancelGesture();
     return this.doc.undo();
   }
 
   redo(): boolean {
+    if (this.readOnly) return false;
     this.cancelGesture();
     return this.doc.redo();
   }
@@ -396,6 +415,7 @@ export class EditorController {
   }
 
   deleteSelection(): void {
+    if (this.readOnly) return;
     const ids = [...this.session.selectedIds];
     if (!ids.length) return;
     this.doc.remove(ids);
@@ -403,6 +423,7 @@ export class EditorController {
   }
 
   duplicateSelection(offset = 24): void {
+    if (this.readOnly) return;
     const ids = new Set(this.session.selectedIds);
     const source = this.doc.getObjects().filter((o) => ids.has(o.id));
     if (!source.length) return;
@@ -426,12 +447,14 @@ export class EditorController {
   }
 
   nudge(dx: number, dy: number): void {
+    if (this.readOnly) return;
     const entries: Entries = this.selectedObjects().map((o) => [o.id, translatePatch(o, dx, dy)]);
     this.doc.updateMany(entries);
   }
 
   /** One undo step; a no-op (returns false) when nothing would move. */
   align(edge: AlignEdge): boolean {
+    if (this.readOnly) return false;
     const entries = alignEntries(this.selectedObjects(), edge);
     if (!entries.length) return false;
     this.doc.updateMany(entries);
@@ -439,6 +462,7 @@ export class EditorController {
   }
 
   distribute(axis: DistributeAxis): boolean {
+    if (this.readOnly) return false;
     const entries = distributeEntries(this.selectedObjects(), axis);
     if (!entries.length) return false;
     this.doc.updateMany(entries);
@@ -446,6 +470,7 @@ export class EditorController {
   }
 
   arrange(where: 'front' | 'back'): boolean {
+    if (this.readOnly) return false;
     const ids = [...this.session.selectedIds];
     if (!ids.length) return false;
     if (where === 'front') this.doc.bringToFront(ids);
@@ -456,6 +481,7 @@ export class EditorController {
   // ------------------------------------------------------------ text editing
 
   startEdit(id: string): void {
+    if (this.readOnly) return;
     const obj = this.doc.getObject(id);
     if (!obj || (obj.type !== 'text' && obj.type !== 'sticky')) return;
     this.cancelGesture();
@@ -477,10 +503,15 @@ export class EditorController {
   }
 
   setEditText(text: string): void {
+    if (this.readOnly) return;
     this.editText = text;
   }
 
   commitEdit(): void {
+    if (this.readOnly) {
+      this.cancelEdit();
+      return;
+    }
     const editing = this.session.getSnapshot().editing;
     if (!editing) return;
     const text = this.editText.slice(0, LIMITS.maxTextLength);
@@ -584,6 +615,17 @@ export class EditorController {
   }
 
   private downSelect(p: PointerInput, world: Point): void {
+    if (this.readOnly) {
+      const hit = hitTestAt(this.doc.getObjects(), world, this.tolerance());
+      if (hit) {
+        if (p.shiftKey) this.session.toggle(hit.id);
+        else this.session.select([hit.id]);
+      } else if (!p.shiftKey) {
+        this.session.clear();
+      }
+      this.notify();
+      return;
+    }
     const grabbed = this.findHandle(p);
     if (grabbed) {
       const origin = this.selectedObjects();
@@ -665,6 +707,7 @@ export class EditorController {
   }
 
   private commit(g: Gesture): void {
+    if (this.readOnly && g.kind !== 'marquee') return;
     switch (g.kind) {
       case 'move':
         if (g.moved) this.doc.updateMany(g.patches);

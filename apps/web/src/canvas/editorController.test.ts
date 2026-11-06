@@ -614,3 +614,74 @@ describe('align and distribute', () => {
     expect(ctl.align('top')).toBe(false);
   });
 });
+
+describe('read-only mode', () => {
+  it('allows selecting objects but prevents moving and resizing them', () => {
+    const obj = doc.add(rectInput(100, 100));
+    ctl.setReadOnly(true);
+
+    click(120, 120);
+    expect(ctl.session.selectedIds).toEqual([obj.id]);
+
+    drag([120, 120], [180, 180]);
+    expect(get(obj.id).x).toBe(100);
+    expect(get(obj.id).y).toBe(100);
+
+    expect(ctl.isReadOnly).toBe(true);
+  });
+
+  it('blocks document-changing commands', () => {
+    const obj = doc.add(rectInput(100, 100));
+    ctl.session.select([obj.id]);
+    ctl.setReadOnly(true);
+
+    ctl.deleteSelection();
+    ctl.duplicateSelection();
+    ctl.nudge(20, 20);
+
+    expect(ctl.align('left')).toBe(false);
+    expect(ctl.distribute('horizontal')).toBe(false);
+    expect(ctl.arrange('front')).toBe(false);
+    expect(ctl.undo()).toBe(false);
+    expect(ctl.redo()).toBe(false);
+
+    expect(doc.getObjects()).toHaveLength(1);
+    expect(get(obj.id).x).toBe(100);
+    expect(get(obj.id).y).toBe(100);
+  });
+
+  it('blocks text editing and creation tools', () => {
+    const obj = doc.add({
+      type: 'text',
+      x: 100,
+      y: 100,
+      width: 100,
+      height: 30,
+      text: 'Original',
+      fontSize: 24,
+      color: 'auto',
+    });
+
+    ctl.setReadOnly(true);
+    ctl.startEdit(obj.id);
+    expect(ctl.session.getSnapshot().editing).toBeNull();
+
+    tool = 'rectangle';
+    click(300, 300);
+    expect(doc.getObjects()).toHaveLength(1);
+  });
+
+  it('cancels an active gesture when read-only mode is enabled', () => {
+    const obj = doc.add(rectInput(100, 100));
+    drag([120, 120], [120, 120]);
+    ctl.pointerDown({ x: 120, y: 120 });
+    ctl.pointerMove({ x: 180, y: 180 });
+
+    ctl.setReadOnly(true);
+    ctl.pointerUp({ x: 180, y: 180 });
+
+    expect(get(obj.id).x).toBe(100);
+    expect(get(obj.id).y).toBe(100);
+    expect(ctl.isGesturing).toBe(false);
+  });
+});

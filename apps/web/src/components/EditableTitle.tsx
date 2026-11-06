@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 interface Props {
   title: string;
   onRename: (title: string) => Promise<void>;
+  readOnly?: boolean;
 }
 
 /** The board name in the top bar: click to edit, Enter or blur to save, Esc to cancel. */
-export function EditableTitle({ title, onRename }: Props) {
+export function EditableTitle({ title, onRename, readOnly = false }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const [pending, setPending] = useState(false);
@@ -35,6 +36,8 @@ export function EditableTitle({ title, onRename }: Props) {
       setPending(false);
     }
   };
+
+  if (readOnly) return <h1 className="board-title">{title}</h1>;
 
   if (!editing) {
     return (
