@@ -618,6 +618,31 @@ describe('collaboration UI', () => {
     expect(await screen.findByText('Link copied.')).toBeInTheDocument();
   });
 
+  it('allows viewers to share and copy the board URL', async () => {
+    hub.role = 'viewer';
+    const board = api.seed('Viewer share board');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    renderAt(`/board/${board.id}`);
+
+    await screen.findByText('You have view-only access. Editing is disabled.');
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+
+    const input = screen.getByLabelText('Board link') as HTMLInputElement;
+
+    expect(input.value).toBe(`${window.location.origin}/board/${board.id}`);
+
+    await userEvent.click(screen.getByRole('button', { name: /copy link/i }));
+
+    expect(writeText).toHaveBeenCalledWith(input.value);
+    expect(await screen.findByText('Link copied.')).toBeInTheDocument();
+  });
+
   it('remembers the display name used in presence', async () => {
     await openWelcome();
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
