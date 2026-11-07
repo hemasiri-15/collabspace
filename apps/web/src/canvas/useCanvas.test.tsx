@@ -150,6 +150,20 @@ describe('useCanvas pointer wiring', () => {
     expect(controller.isGesturing).toBe(false);
   });
 
+  it('allows viewers to pan and zoom using the wheel', () => {
+    controller.setReadOnly(true);
+    const { getByTestId } = render(<Harness />);
+    const canvas = getByTestId('canvas');
+    store.set({ x: 0, y: 0, zoom: 1 });
+
+    fireEvent.wheel(canvas, { deltaX: 0, deltaY: 40, clientX: 10, clientY: 10 });
+    expect(store.get().y).toBe(40);
+
+    fireEvent.wheel(canvas, { deltaY: -100, ctrlKey: true, clientX: 400, clientY: 300 });
+    expect(store.get().zoom).toBeGreaterThan(1);
+    expect(doc.size).toBe(0);
+  });
+
   it('wheel pans and ctrl+wheel zooms; double-click edits a sticky note', () => {
     const sticky = doc.add({
       type: 'sticky',
