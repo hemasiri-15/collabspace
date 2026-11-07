@@ -348,6 +348,20 @@ describe('board page chrome', () => {
     expect(screen.getByRole('group', { name: 'Zoom' })).toBeInTheDocument();
   });
 
+  it('identifies the current viewer and displays their role in the inspector', async () => {
+    hub.role = 'viewer';
+    const board = api.seed('Viewer board');
+    renderAt(`/board/${board.id}`);
+
+    await screen.findByRole('status', { name: '' });
+    await userEvent.click(await screen.findByRole('button', { name: 'People (1)' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Collaboration' });
+    expect(within(dialog).getByText(/Guest \(you\)/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Viewer')).toBeInTheDocument();
+    expect(within(dialog).getByText('Your session')).toBeInTheDocument();
+  });
+
   it('shows a view-only message on an empty board for viewers', async () => {
     hub.role = 'viewer';
     const board = api.seed('Empty board');
