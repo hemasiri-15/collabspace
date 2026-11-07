@@ -1132,17 +1132,21 @@ kbd {
   max-height: min(420px, calc(100vh - 80px));
   overflow-y: auto;
   z-index: 30;
+  padding: 16px;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
 }
 
 .collaboration-menu h2 {
-  margin: 0 0 12px;
-  font-size: 1rem;
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .collaboration-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1150,43 +1154,65 @@ kbd {
 
 .collaboration-person {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.collaboration-person:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
 }
 
 .collaboration-avatar {
+  position: relative;
   display: grid;
   place-items: center;
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
   color: white;
-  font-size: 0.85rem;
+  font-size: 15px;
   font-weight: 600;
+}
+
+.collaboration-online-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: #22c55e;
 }
 
 .collaboration-details {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
 }
 
-@media (max-width: 480px) {
-  .collaboration-menu {
-    position: fixed;
-    top: 60px;
-    right: 12px;
-  }
+.collaboration-details strong {
+  font-size: 13px;
+  font-weight: 650;
 }
 
 .collaboration-role {
   align-self: flex-start;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: 10px;
   font-weight: 600;
+  letter-spacing: 0.03em;
   line-height: 1.5;
 }
 
@@ -1196,6 +1222,19 @@ kbd {
 }
 
 .collaboration-role-viewer {
-  background: var(--surface-2);
+  background: var(--surface);
   color: var(--muted);
+}
+
+@media (max-width: 480px) {
+  .collaboration-menu {
+    position: fixed;
+    top: 60px;
+    right: 12px;
+    padding: 14px;
+  }
+
+  .collaboration-person {
+    padding: 8px;
+  }
 }

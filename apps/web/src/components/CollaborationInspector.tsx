@@ -52,8 +52,9 @@ export function CollaborationInspector({ collab }: { collab: CollabClient }) {
                       className="collaboration-avatar"
                       style={{ background: participant.color }}
                       aria-hidden="true"
-                    >
+                     >
                       {participant.name.trim().charAt(0).toUpperCase() || '?'}
+                      <span className="collaboration-online-dot" />
                     </span>
                     <span className="collaboration-details">
                       <strong>{participant.name}{isYou ? ' (you)' : ''}</strong>
