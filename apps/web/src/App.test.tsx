@@ -539,6 +539,36 @@ describe('export menu', () => {
     }
   });
 
+  it('allows viewers to export the board as SVG', async () => {
+    const clicked: string[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const origClick = HTMLAnchorElement.prototype.click;
+
+    URL.createObjectURL = () => 'blob:viewer-test';
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      clicked.push(this.download);
+    };
+
+    try {
+      hub.role = 'viewer';
+      const board = api.seedSample(SAMPLE_BOARDS[0]!);
+      renderAt(`/board/${board.id}`);
+
+      await screen.findByText(/view-only access/i);
+      await userEvent.click(screen.getByRole('button', { name: /export/i }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Export as SVG' }));
+
+      expect(clicked).toEqual(['welcome-tour.svg']);
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      HTMLAnchorElement.prototype.click = origClick;
+    }
+  });
+
+
   it('closes on Escape', async () => {
     await openWelcome();
     await userEvent.click(screen.getByRole('button', { name: /export/i }));
