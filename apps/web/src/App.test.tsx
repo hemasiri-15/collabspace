@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
@@ -289,6 +289,27 @@ describe('board page: loading and persistence', () => {
       timeout: 4000,
     });
     expect(api.docOf(board.id).size).toBe(0);
+  });
+
+  it('restores locally persisted edits after reopening a board while offline', async () => {
+    const { board } = await openWelcome();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved/));
+
+    hub.setOffline(true);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/reconnecting/i));
+
+    await userEvent.keyboard('{Control>}a{/Control}{Delete}');
+    expect(screen.getByText(/a blank canvas/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/edits waiting/i);
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    cleanup();
+
+    api.offline = true;
+    renderAt(`/board/${board.id}`);
+
+    expect(await screen.findByRole('img', { name: /board canvas/i })).toBeInTheDocument();
+    expect(screen.getByText(/a blank canvas/i)).toBeInTheDocument();
   });
 
   it('shows a delayed state when the server cannot reach its database', async () => {

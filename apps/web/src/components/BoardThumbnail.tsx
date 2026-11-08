@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { BoardDoc } from '@collabspace/collaboration';
 import { contentBounds } from '../canvas/geometry';
 import { canvasPalettes } from '../canvas/palette';
@@ -13,29 +13,35 @@ const HEIGHT = 270;
 export function BoardThumbnail({ board }: { board: { build: (doc: BoardDoc) => void } }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { theme } = useTheme();
-  const doc = useMemo(() => {
-    const d = new BoardDoc();
-    board.build(d);
-    return d;
-  }, [board]);
 
   useEffect(() => {
     const canvas = ref.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = WIDTH * dpr;
-    canvas.height = HEIGHT * dpr;
-    const size = { width: WIDTH, height: HEIGHT };
-    const bounds = contentBounds(doc.getObjects());
-    renderScene(ctx, {
-      size,
-      dpr,
-      viewport: bounds ? fitBounds(bounds, size, 28, 1) : { x: 0, y: 0, zoom: 1 },
-      objects: doc.getObjects(),
-      palette: canvasPalettes[theme],
-    });
-  }, [doc, theme]);
+
+    const doc = new BoardDoc();
+
+    try {
+      board.build(doc);
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = WIDTH * dpr;
+      canvas.height = HEIGHT * dpr;
+
+      const size = { width: WIDTH, height: HEIGHT };
+      const bounds = contentBounds(doc.getObjects());
+
+      renderScene(ctx, {
+        size,
+        dpr,
+        viewport: bounds ? fitBounds(bounds, size, 28, 1) : { x: 0, y: 0, zoom: 1 },
+        objects: doc.getObjects(),
+        palette: canvasPalettes[theme],
+      });
+    } finally {
+      doc.destroy();
+    }
+  }, [board, theme]);
 
   return (
     <canvas
