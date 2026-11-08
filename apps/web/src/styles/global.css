@@ -612,6 +612,22 @@ kbd {
 
 /* ---------- Small screens ---------- */
 @media (max-width: 720px) {
+  .topbar {
+    height: auto;
+    min-height: var(--topbar-h);
+    flex-wrap: wrap;
+    align-content: center;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .topbar-spacer {
+    display: none;
+  }
+  .topbar > .icon-btn,
+  .topbar > .menu-root,
+  .topbar > .collaboration-root {
+    flex-shrink: 0;
+  }
   .status-badge {
     display: none;
   }
