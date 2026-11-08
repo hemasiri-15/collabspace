@@ -111,11 +111,37 @@ describe('CollabClient', () => {
     });
     const upd = sock.emitted.filter((e) => e.event === EVT.update).at(-1)!;
     (upd.args[1] as (r: unknown) => void)({ ok: true, seq: 1 });
-    expect(c.getSnapshot().sync).toBe('saving'); // acknowledged is not durable
+    expect(c.getSnapshot().sync).toBe('saving');
     sock.fire(EVT.persistFailed, { epoch: 'e1' });
     expect(c.getSnapshot().sync).toBe('delayed');
     sock.fire(EVT.persisted, { epoch: 'e1', seq: 1 });
     expect(c.getSnapshot().sync).toBe('saved');
+    c.stop();
+  });
+
+  it('does not report saved when the server rejects an update as forbidden', () => {
+    const doc = new BoardDoc();
+    const sock = new ScriptSocket();
+    const c = new CollabClient({ doc, boardId: 'b', socket: sock });
+    c.start();
+    sock.join().ack(okJoin(doc));
+
+    doc.add({
+      type: 'rectangle',
+      x: 0,
+      y: 0,
+      width: 5,
+      height: 5,
+      fill: 'transparent',
+      stroke: 'auto',
+      strokeWidth: 2,
+    });
+
+    const upd = sock.emitted.filter((e) => e.event === EVT.update).at(-1)!;
+    (upd.args[1] as (r: unknown) => void)({ ok: false, code: 'forbidden' });
+
+    expect(c.getSnapshot().sync).not.toBe('saved');
+    expect(c.getSnapshot().message).toContain('not saved');
     c.stop();
   });
 

@@ -350,6 +350,7 @@ export class CollabClient {
             this.myMaxSeq = Math.max(this.myMaxSeq, res.seq);
             this.set({}, true);
           } else if (res.code === 'forbidden') {
+            this.offlineDirty = true;
             this.set({ message: 'This board is read-only for you; changes are not saved.' }, true);
           } else {
             // Rejected or throttled: rejoin, which recomputes and resends exactly what is missing.
