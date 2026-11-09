@@ -5,6 +5,7 @@ import { BoardThumbnail } from './BoardThumbnail';
 interface TemplatePreviewDialogProps {
   template: TemplateDefinition | null;
   busy: boolean;
+  offline: boolean;
   onClose: () => void;
   onUseTemplate: (template: TemplateDefinition) => void;
 }
@@ -12,6 +13,7 @@ interface TemplatePreviewDialogProps {
 export function TemplatePreviewDialog({
   template,
   busy,
+  offline,
   onClose,
   onUseTemplate,
 }: TemplatePreviewDialogProps) {
@@ -73,9 +75,10 @@ export function TemplatePreviewDialog({
               type="button"
               className="btn btn-primary"
               onClick={() => onUseTemplate(template)}
-              disabled={busy}
+              disabled={busy || offline}
+              title={offline ? 'Connect to the internet to create a board from this template.' : undefined}
             >
-              {busy ? 'Creating…' : 'Use this template'}
+              {offline ? 'Unavailable offline' : busy ? 'Creating…' : 'Use this template'}
             </button>
           </div>
         </div>

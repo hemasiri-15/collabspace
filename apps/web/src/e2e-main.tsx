@@ -20,6 +20,46 @@ hub.role = new URLSearchParams(window.location.search).get('role') === 'viewer'
   ? 'viewer'
   : 'editor';
 
+declare global {
+  interface Window {
+    __e2e?: {
+      addPeer: (name: string, role?: 'editor' | 'viewer') => string;
+      cursor: (id: string, x: number, y: number) => void;
+      selection: (id: string, ids: string[]) => void;
+      edit: (id: string) => void;
+      leave: (id: string) => void;
+    };
+  }
+}
+
+const peers = new Map<string, ReturnType<typeof hub.addPeer>>();
+
+window.__e2e = {
+  addPeer: (name, role) => {
+    const id = crypto.randomUUID();
+    peers.set(id, hub.addPeer(boardId, name, role));
+    return id;
+  },
+  cursor: (id, x, y) => peers.get(id)?.cursor(x, y),
+  selection: (id, ids) => peers.get(id)?.selection(ids),
+  edit: (id) => peers.get(id)?.edit((doc) => {
+    doc.add({
+      type: 'rectangle',
+      x: 900,
+      y: 900,
+      width: 50,
+      height: 50,
+      fill: 'transparent',
+      stroke: 'auto',
+      strokeWidth: 2,
+    });
+  }),
+  leave: (id) => {
+    peers.get(id)?.leave();
+    peers.delete(id);
+  },
+};
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Provider store={createStore()}>

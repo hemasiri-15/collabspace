@@ -178,6 +178,13 @@ describe('dashboard', () => {
       await screen.findByRole('link', { name: 'Offline roadmap' }),
     ).toBeInTheDocument();
     expect(screen.getByText(/offline mode — showing boards saved on this device/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create a design/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rename Offline roadmap' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete Offline roadmap' })).toBeDisabled();
+
+    await userEvent.click(screen.getAllByRole('button', { name: /^use template/i })[0]!);
+    expect(screen.getByRole('button', { name: 'Unavailable offline' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
 
     api.offline = false;
     window.dispatchEvent(new Event('online'));
@@ -186,6 +193,9 @@ describe('dashboard', () => {
       expect(screen.queryByText(/offline mode/i)).not.toBeInTheDocument();
     });
     expect(screen.getByRole('link', { name: 'Offline roadmap' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create a design/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Rename Offline roadmap' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Delete Offline roadmap' })).toBeEnabled();
   });
 
   it('renames a board and shows the server-confirmed title', async () => {

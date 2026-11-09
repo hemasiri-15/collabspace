@@ -1,5 +1,6 @@
 import type { BoardObject } from '@collabspace/shared';
 import { geometryBounds } from './geometry';
+import type { AlignmentGuide } from './snap';
 import type { CanvasPalette } from './palette';
 import { handlePosition, type HandleId } from './transform';
 import { worldToScreen, type Rect, type Size, type Viewport } from './viewport';
@@ -15,6 +16,7 @@ export interface OverlayInput {
   selectionBounds: Rect | null;
   handles: readonly HandleId[];
   marquee: Rect | null;
+  guides: readonly AlignmentGuide[];
 }
 
 export const HANDLE_SIZE = 9;
@@ -24,7 +26,7 @@ export const HANDLE_SIZE = 9;
  * handles stay the same size at every zoom level.
  */
 export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput): void {
-  const { dpr, viewport, palette, selection, selectionBounds, handles, marquee } = input;
+  const { dpr, viewport, palette, selection, selectionBounds, handles, marquee, guides } = input;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = palette.accent;
@@ -33,6 +35,28 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
     const tl = worldToScreen(viewport, { x: r.x, y: r.y });
     return { x: tl.x, y: tl.y, width: r.width * viewport.zoom, height: r.height * viewport.zoom };
   };
+
+  if (guides.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = palette.accent;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    for (const guide of guides) {
+      ctx.beginPath();
+      if (guide.axis === 'x') {
+        const x = worldToScreen(viewport, { x: guide.position, y: 0 }).x;
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, input.size.height);
+      } else {
+        const y = worldToScreen(viewport, { x: 0, y: guide.position }).y;
+        ctx.moveTo(0, y);
+        ctx.lineTo(input.size.width, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   if (selection.length > 1) {
     ctx.globalAlpha = 0.55;

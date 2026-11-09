@@ -18,7 +18,8 @@ import {
 } from './drawing';
 import { alignEntries, distributeEntries, type AlignEdge, type DistributeAxis } from './align';
 import { EditorSession } from './editorSession';
-import { selectionBounds } from './geometry';
+import { geometryBounds, selectionBounds } from './geometry';
+import { findAlignmentSnap, type AlignmentGuide } from './snap';
 import { hitTestAt, objectsInRect } from './hitTest';
 import { handleOffset } from './overlay';
 import { measureText } from './text';
@@ -71,6 +72,7 @@ export interface RenderState {
   selection: readonly BoardObject[];
   selectionBounds: Rect | null;
   handles: readonly HandleId[];
+  guides: readonly AlignmentGuide[];
 }
 
 type Entries = Array<[string, BoardObjectPatch]>;
@@ -130,6 +132,7 @@ export class EditorController {
   private preview: Map<string, BoardObject> = new Map();
   private draft: BoardObject | null = null;
   private marquee: Rect | null = null;
+  private guides: AlignmentGuide[] = [];
   private pending: BoardObject | null = null;
   private editText = '';
   private readOnly = false;
@@ -268,6 +271,7 @@ export class EditorController {
     this.preview = new Map();
     this.draft = null;
     this.marquee = null;
+    this.guides = [];
     this.notify();
   }
 
@@ -278,6 +282,7 @@ export class EditorController {
     this.preview = new Map();
     this.draft = null;
     this.marquee = null;
+    this.guides = [];
     this.notify();
   }
 
@@ -577,6 +582,7 @@ export class EditorController {
       selection: showChrome ? selection : [],
       selectionBounds: showChrome ? selectionBounds(selection) : null,
       handles: showChrome && !this.gesture?.kind.startsWith('marquee') ? handlesFor(selection) : [],
+      guides: this.guides,
     };
   }
 
@@ -676,9 +682,33 @@ export class EditorController {
     g.moved = true;
     let dx = world.x - g.startWorld.x;
     let dy = world.y - g.startWorld.y;
+    let snapX = true;
+    let snapY = true;
     if (p.shiftKey) {
-      if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
-      else dx = 0;
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        dy = 0;
+        snapY = false;
+      } else {
+        dx = 0;
+        snapX = false;
+      }
+    }
+    const bounds = selectionBounds(g.origin);
+    this.guides = [];
+    if (bounds) {
+      const selectedIds = new Set(g.origin.map((o) => o.id));
+      const targets = this.doc
+        .getObjects()
+        .filter((o) => !selectedIds.has(o.id))
+        .map(geometryBounds);
+      const destination = { ...bounds, x: bounds.x + dx, y: bounds.y + dy };
+      const snap = findAlignmentSnap(destination, targets, 8 / this.viewport.get().zoom, {
+        x: snapX,
+        y: snapY,
+      });
+      dx += snap.dx;
+      dy += snap.dy;
+      this.guides = snap.guides;
     }
     g.patches = g.origin.map((o) => [o.id, translatePatch(o, dx, dy)]);
     this.setPreview(g.origin, g.patches);

@@ -7,17 +7,25 @@ import { icons } from './icons';
 
 interface Props {
   board: BoardSummary;
+  offline: boolean;
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
 /** One saved board. Rename and delete are separate controls, never nested inside the link. */
-export function BoardCard({ board, onRename, onDelete }: Props) {
+export function BoardCard({ board, offline, onRename, onDelete }: Props) {
   const [mode, setMode] = useState<'view' | 'rename' | 'confirm-delete'>('view');
   const [draft, setDraft] = useState(board.title);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (offline && mode !== 'view') {
+      setDraft(board.title);
+      setMode('view');
+    }
+  }, [offline, mode, board.title]);
 
   useEffect(() => {
     if (mode === 'rename') {
@@ -41,6 +49,7 @@ export function BoardCard({ board, onRename, onDelete }: Props) {
 
   const submitRename = (e: FormEvent) => {
     e.preventDefault();
+    if (offline) return;
     const title = draft.trim();
     if (!title || title === board.title) {
       setDraft(board.title);
@@ -70,9 +79,9 @@ export function BoardCard({ board, onRename, onDelete }: Props) {
                 }
               }}
               aria-label="Board name"
-              disabled={busy}
+              disabled={busy || offline}
             />
-            <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={busy || offline}>
               Save
             </button>
           </form>
@@ -98,7 +107,7 @@ export function BoardCard({ board, onRename, onDelete }: Props) {
               <button
                 type="button"
                 className="btn btn-sm btn-danger"
-                disabled={busy}
+                disabled={busy || offline}
                 onClick={() => void run(() => onDelete(board.id))}
               >
                 Delete
@@ -116,6 +125,7 @@ export function BoardCard({ board, onRename, onDelete }: Props) {
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
+                disabled={offline}
                 onClick={() => {
                   setDraft(board.title);
                   setMode('rename');
@@ -127,6 +137,7 @@ export function BoardCard({ board, onRename, onDelete }: Props) {
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
+                disabled={offline}
                 onClick={() => setMode('confirm-delete')}
                 aria-label={`Delete ${board.title}`}
               >

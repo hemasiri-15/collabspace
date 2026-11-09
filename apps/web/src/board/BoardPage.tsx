@@ -164,6 +164,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
     store.setInsets(floatingUiInsets());
     store.fit(contentBounds(doc.getObjects()));
   }, [store, doc]);
+
   useBoardShortcuts(store, fit);
   useEditorKeys(controller);
 

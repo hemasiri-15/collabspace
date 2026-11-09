@@ -67,3 +67,78 @@ test('viewer can export the board as SVG', async ({ page }) => {
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.svg$/);
 });
+
+test('shows a second participant joining and leaving the board', async ({ page }) => {
+  await page.goto('/e2e.html?role=editor');
+
+  await expect(page.getByRole('heading', {
+    name: 'E2E Collaboration Board',
+  })).toBeVisible();
+
+  const peerId = await page.evaluate(() => {
+    return window.__e2e!.addPeer('Alex', 'editor');
+  });
+
+  await expect(page.getByRole('button', { name: 'People (2)' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'People (2)' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Collaboration' });
+  await expect(dialog.getByText('Alex')).toBeVisible();
+  await expect(dialog.getByText('Editor')).toHaveCount(2);
+
+  await page.evaluate((id) => window.__e2e!.leave(id), peerId);
+
+  await expect(page.getByRole('button', { name: 'People (1)' })).toBeVisible();
+});
+
+test('shows a remote participant cursor and selection activity', async ({ page }) => {
+  await page.goto('/e2e.html?role=editor');
+
+  await expect(page.getByRole('heading', {
+    name: 'E2E Collaboration Board',
+  })).toBeVisible();
+
+  const peerId = await page.evaluate(() =>
+    window.__e2e!.addPeer('Priya', 'editor'),
+  );
+
+  await expect(page.getByRole('button', { name: 'People (2)' })).toBeVisible();
+
+  await page.evaluate((id) => {
+    window.__e2e!.cursor(id, 120, 180);
+    window.__e2e!.selection(id, ['object-1', 'object-2']);
+  }, peerId);
+
+  await page.getByRole('button', { name: 'People (2)' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Collaboration' });
+
+  await expect(dialog.getByText('Priya')).toBeVisible();
+  await expect(dialog.getByText(/Cursor active.*2\s+selected/)).toBeVisible();
+
+  await page.evaluate((id) => window.__e2e!.leave(id), peerId);
+});
+
+
+test("applies a remote participant's board edit", async ({ page }) => {
+  await page.goto('/e2e.html?role=editor');
+
+  await expect(page.getByRole('heading', {
+    name: 'E2E Collaboration Board',
+  })).toBeVisible();
+
+  const peerId = await page.evaluate(() =>
+    window.__e2e!.addPeer('Alex', 'editor'),
+  );
+
+  await expect(page.getByRole('button', { name: 'People (2)' })).toBeVisible();
+
+  await page.evaluate((id) => window.__e2e!.edit(id), peerId);
+
+  await expect(
+    page.getByRole('img', { name: '1 objects' }),
+  ).toBeVisible();
+
+  await page.evaluate((id) => window.__e2e!.leave(id), peerId);
+});

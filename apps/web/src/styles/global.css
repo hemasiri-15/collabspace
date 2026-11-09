@@ -339,19 +339,7 @@ button {
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
-.zoom-controls {
-  position: absolute;
-  left: 14px;
-  bottom: 14px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
+
 .zoom-readout {
   min-width: 56px;
   height: 36px;

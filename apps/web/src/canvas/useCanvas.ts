@@ -92,6 +92,7 @@ export function useCanvas({
         selectionBounds: rs.selectionBounds,
         handles: rs.handles,
         marquee: rs.marquee,
+        guides: rs.guides,
       });
       onFrameRef.current?.(stats);
     };

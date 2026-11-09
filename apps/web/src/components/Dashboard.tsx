@@ -31,6 +31,7 @@ export function Dashboard() {
   const [search, setSearch] = useState('');
   const query = useDebounced(search.trim(), 250);
   const { state, reload, loadMore, rename, remove } = useBoards(query);
+  const offline = state.status === 'ready' && state.source === 'cache';
   const [category, setCategory] = useState<TemplateCategory | 'all'>('all');
   const [selectedTemplate, setSelectedTemplate] = useState<TemplateDefinition | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,7 +108,8 @@ export function Dashboard() {
             type="button"
             className="btn btn-primary btn-lg"
             onClick={createBlank}
-            disabled={busy}
+            disabled={busy || offline}
+            title={offline ? 'Connect to the internet to create a design.' : undefined}
           >
             {icons.plus} Create a design
           </button>
@@ -178,7 +180,7 @@ export function Dashboard() {
 
           {state.status === 'ready' && state.source === 'cache' && (
             <div className="banner" role="status">
-              <span>Offline mode — showing boards saved on this device.</span>
+              <span>Offline mode — showing boards saved on this device. You can open them, but creating, renaming and deleting requires an internet connection.</span>
             </div>
           )}
 
@@ -221,7 +223,7 @@ export function Dashboard() {
             <>
               <ul className="board-grid">
                 {state.items.map((board) => (
-                  <BoardCard key={board.id} board={board} onRename={rename} onDelete={remove} />
+                  <BoardCard key={board.id} board={board} offline={offline} onRename={rename} onDelete={remove} />
                 ))}
               </ul>
               {state.nextCursor && (
@@ -244,6 +246,7 @@ export function Dashboard() {
       <TemplatePreviewDialog
 	template={selectedTemplate}
 	busy={busy}
+	offline={offline}
 	onClose={() => setSelectedTemplate(null)}
 	onUseTemplate={createFromTemplate}
       />
