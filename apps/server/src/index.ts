@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { LocalDevAuthorizer } from './realtime/authz';
+import { BoardTokenAuthorizer } from './realtime/authz';
 import { attachRealtime } from './realtime/socket';
 import { RoomManager } from './realtime/rooms';
 import { createApp } from './app';
@@ -27,6 +27,7 @@ const rooms = new RoomManager(repo, logger, noHooks);
 const app = createApp({
   logger,
   boards: new BoardService(repo, rooms),
+  allowLegacyClaim: ['127.0.0.1', 'localhost', '::1'].includes(env.HOST),
   checks: {
     // Reachability and schema are separate signals: "up" database with pending migrations is not ready.
     database: async () => {
@@ -39,7 +40,7 @@ const app = createApp({
 const server = createServer(app);
 const realtime = attachRealtime(server, {
   manager: rooms,
-  authorizer: new LocalDevAuthorizer(),
+  authorizer: new BoardTokenAuthorizer(repo),
   logger,
   allowedOrigins: env.ALLOWED_ORIGINS.split(',')
     .map((o) => o.trim())

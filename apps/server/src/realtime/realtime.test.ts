@@ -1,4 +1,5 @@
 import type { AddressInfo } from 'node:net';
+import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import * as Y from 'yjs';
 import { io, type Socket } from 'socket.io-client';
@@ -7,7 +8,7 @@ import { EVT, type NewBoardObject } from '@collabspace/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app';
 import { PgBoardRepository, type BoardRepository } from '../boards/repository';
-import { BoardService } from '../boards/service';
+import { BoardService, hashAccessToken } from '../boards/service';
 import { createLogger } from '../logger';
 import { createTestDatabase, type TestDatabase } from '../testing/testDb';
 import { LocalDevAuthorizer, type Authorizer } from './authz';
@@ -117,6 +118,7 @@ function peer(url: string, boardId: string, name?: string): Peer {
   const collab = new CollabClient({
     doc,
     boardId,
+    accessToken: 'test-access-token-1234567890123456789012345',
     socket,
     ...(name ? { displayName: name } : {}),
     ackTimeoutMs: 1500,
@@ -153,7 +155,12 @@ const sticky = (text: string): NewBoardObject => ({
 
 async function newBoard(s: TestServer, title = 'Collab') {
   const { emptyState } = await import('../boards/documentCodec');
-  return s.repo.create({ title, kind: 'whiteboard', state: emptyState(), objectCount: 0 });
+  const editorToken = randomBytes(32).toString('base64url');
+  const board = await s.repo.create({
+    title, kind: 'whiteboard', state: emptyState(), objectCount: 0,
+    editorTokenHash: hashAccessToken(editorToken),
+  });
+  return { ...board, editorToken };
 }
 
 /** Rpc helper for raw protocol tests. */
@@ -316,16 +323,19 @@ describe('isolation and access control', () => {
     await waitConnect(sock);
     const missing = await call<{ ok: boolean; code?: string }>(sock, EVT.join, {
       boardId: 'does-not-exist-1',
+      accessToken: 'test-access-token-1234567890123456789012345',
       stateVector: emptySv(),
     });
     expect(missing).toEqual({ ok: false, code: 'not_found' });
     const first = await call<{ ok: boolean }>(sock, EVT.join, {
       boardId: board.id,
+      accessToken: 'test-access-token-1234567890123456789012345',
       stateVector: emptySv(),
     });
     expect(first.ok).toBe(true);
     const second = await call<{ ok: boolean; code?: string }>(sock, EVT.join, {
       boardId: 'another-board-1',
+      accessToken: 'test-access-token-1234567890123456789012345',
       stateVector: emptySv(),
     });
     expect(second).toEqual({ ok: false, code: 'invalid' });
@@ -419,6 +429,7 @@ describe('untrusted input', () => {
     await waitConnect(sock2);
     const good = await call<{ ok: boolean }>(sock2, EVT.join, {
       boardId: board.id,
+      accessToken: 'test-access-token-1234567890123456789012345',
       stateVector: emptySv(),
     });
     expect(good.ok).toBe(true);
@@ -450,7 +461,7 @@ describe('untrusted input', () => {
 
     const attacker = rawSocket(s.url);
     await waitConnect(attacker);
-    await call(attacker, EVT.join, { boardId: board.id, stateVector: emptySv() });
+    await call(attacker, EVT.join, { boardId: board.id, accessToken: 'test-access-token-1234567890123456789012345', stateVector: emptySv() });
     const evil = new Y.Doc();
     const objects = evil.getMap<Y.Map<unknown>>('objects');
     const m = new Y.Map<unknown>();
@@ -473,7 +484,7 @@ describe('untrusted input', () => {
     const board = await newBoard(s);
     const sock = rawSocket(s.url, { reconnection: false });
     await waitConnect(sock);
-    await call(sock, EVT.join, { boardId: board.id, stateVector: emptySv() });
+    await call(sock, EVT.join, { boardId: board.id, accessToken: 'test-access-token-1234567890123456789012345', stateVector: emptySv() });
     const closed = new Promise<string>((r) => sock.once('disconnect', r));
     for (let i = 0; i < 6; i++) sock.emit(EVT.update, { update: 'bad' });
     expect(await closed).toBe('io server disconnect');
@@ -484,7 +495,7 @@ describe('untrusted input', () => {
     const board = await newBoard(s);
     const sock = rawSocket(s.url);
     await waitConnect(sock);
-    await call(sock, EVT.join, { boardId: board.id, stateVector: emptySv() });
+    await call(sock, EVT.join, { boardId: board.id, accessToken: 'test-access-token-1234567890123456789012345', stateVector: emptySv() });
     const results = await Promise.all(
       Array.from({ length: 400 }, () => {
         const d = new Y.Doc();
@@ -502,7 +513,7 @@ describe('untrusted input', () => {
     const board = await newBoard(s);
     const sock = rawSocket(s.url, { reconnection: false });
     await waitConnect(sock);
-    await call(sock, EVT.join, { boardId: board.id, stateVector: emptySv() });
+    await call(sock, EVT.join, { boardId: board.id, accessToken: 'test-access-token-1234567890123456789012345', stateVector: emptySv() });
     const closed = new Promise<void>((r) => sock.once('disconnect', () => r()));
     sock.emit(EVT.update, { update: new Uint8Array(2 * 1024 * 1024) });
     await closed;
@@ -627,6 +638,11 @@ describe('persistence', () => {
       get: (id) => real.get(id),
       rename: (id, title) => real.rename(id, title),
       delete: (id) => real.delete(id),
+      setEditorTokenHash: (id, hash) => real.setEditorTokenHash(id, hash),
+      claimEditorTokenHash: (id, hash) => real.claimEditorTokenHash(id, hash),
+      findBoardAccess: (hash) => real.findBoardAccess(hash),
+      createViewerShare: (id, hash) => real.createViewerShare(id, hash),
+      revokeViewerShare: (id, hash) => real.revokeViewerShare(id, hash),
       saveDocument: (input) =>
         failing
           ? Promise.reject(Object.assign(new Error('db down'), { code: 'ECONNREFUSED' }))
@@ -659,7 +675,7 @@ describe('persistence', () => {
     const other = stale.add(sticky('from REST'));
     const res = await fetch(`${s.url}/api/v1/boards/${board.id}/document`, {
       method: 'PUT',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${board.editorToken}` },
       body: JSON.stringify({
         baseRevision: 0,
         document: { format: 'yjs-v1', state: Buffer.from(stale.encodeState()).toString('base64') },
@@ -680,11 +696,14 @@ describe('persistence', () => {
     await connected(a);
     await fetch(`${s.url}/api/v1/boards/${board.id}`, {
       method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${board.editorToken}` },
       body: JSON.stringify({ title: 'Renamed elsewhere' }),
     });
     await vi.waitFor(() => expect(a.collab.getSnapshot().title).toBe('Renamed elsewhere'));
-    await fetch(`${s.url}/api/v1/boards/${board.id}`, { method: 'DELETE' });
+    await fetch(`${s.url}/api/v1/boards/${board.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${board.editorToken}` },
+    });
     await vi.waitFor(() => expect(a.collab.getSnapshot().connection).toBe('deleted'));
   });
 });

@@ -78,11 +78,11 @@ export function BoardPage() {
       );
     case 'ready':
       // Keyed so a different board (or a reload) gets a fresh camera, controller and live connection.
-      return <Editor key={state.board.id} board={state.board} doc={state.doc} />;
+      return <Editor key={state.board.id} board={state.board} doc={state.doc} accessToken={state.accessToken} />;
   }
 }
 
-function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
+function Editor({ board, doc, accessToken }: { board: BoardSummary; doc: BoardDoc; accessToken: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dispatch = useAppDispatch();
   const api = useBoardsApi();
@@ -103,6 +103,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
       new CollabClient({
         doc,
         boardId: board.id,
+        accessToken,
         socket: createSocket(),
         displayName: loadDisplayName(),
       }),
@@ -130,7 +131,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
     if (isViewer) return;
     setNotice(null);
     try {
-      const updated = await api.rename(board.id, next);
+      const updated = await api.rename(board.id, next, accessToken);
       setTitle(updated.title);
     } catch (err) {
       setNotice(`Could not rename the board. ${describeError(err)}`);
@@ -246,7 +247,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           {icons.keyboard}
         </button>
         <ThemeToggle />
-        <ShareMenu boardId={board.id} />
+        <ShareMenu boardId={board.id} accessToken={accessToken} isViewer={isViewer} />
       </header>
 
       {notice && (

@@ -91,6 +91,13 @@ export const listBoardsQuerySchema = z.object({
 });
 
 export const boardResponseSchema = z.object({ board: boardSummarySchema });
+export const createBoardResponseSchema = z.object({
+  board: boardSummarySchema,
+  editorToken: z.string().min(40).max(128),
+});
+export const createViewerShareResponseSchema = z.object({
+  viewerToken: z.string().min(40).max(128),
+});
 export const boardWithDocumentResponseSchema = z.object({
   board: boardSummarySchema,
   document: documentPayloadSchema,
@@ -104,6 +111,8 @@ export const API_ERROR_CODES = [
   'bad_request',
   'validation_failed',
   'not_found',
+  'forbidden',
+  'conflict',
   'revision_conflict',
   'payload_too_large',
   'invalid_document',

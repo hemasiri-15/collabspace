@@ -4,6 +4,7 @@ import type { Participant } from '@collabspace/shared';
 import { loadDisplayName, saveDisplayName } from '../collab/RealtimeContext';
 import { useCollabSnapshot } from '../collab/useCollab';
 import { icons } from './icons';
+import { useBoardsApi } from '../api/BoardsApiContext';
 
 type Tone = 'ok' | 'pending' | 'bad';
 
@@ -95,15 +96,19 @@ export function Participants({ collab }: { collab: CollabClient }) {
 }
 
 /** Share popover: the real board URL, copy button, and the display name used in presence. */
-export function ShareMenu({ boardId }: { boardId: string }) {
+export function ShareMenu({ boardId, accessToken, isViewer }: { boardId: string; accessToken: string; isViewer: boolean }) {
+  const api = useBoardsApi();
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
+  const [copied, setCopied] = useState<'created' | 'yes' | 'failed' | 'error' | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [url, setUrl] = useState('');
   const [name, setName] = useState(loadDisplayName);
   const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const url = `${window.location.origin}/board/${boardId}`;
+
 
   useEffect(() => {
+    if (open) setUrl(`${window.location.origin}/board/${boardId}${isViewer ? `#access=${accessToken}` : ''}`);
     if (!open) return;
     const onPointer = (e: PointerEvent) => {
       if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
@@ -117,7 +122,21 @@ export function ShareMenu({ boardId }: { boardId: string }) {
       document.removeEventListener('pointerdown', onPointer);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open]);
+  }, [open, boardId, accessToken, isViewer]);
+
+  const createViewerLink = async () => {
+    setSharing(true);
+    setCopied(null);
+    try {
+      const token = await api.createViewerShare(boardId, accessToken);
+      setUrl(`${window.location.origin}/board/${boardId}#access=${token}`);
+      setCopied('created');
+    } catch {
+      setCopied('error');
+    } finally {
+      setSharing(false);
+    }
+  };
 
   const copy = async () => {
     try {
@@ -147,6 +166,17 @@ export function ShareMenu({ boardId }: { boardId: string }) {
       </button>
       {open && (
         <div className="menu share-menu" role="dialog" aria-label="Share board">
+          {!isViewer && <button type="button" className="btn btn-sm" disabled={sharing} onClick={() => void createViewerLink()}>
+            {sharing ? 'Creating link…' : 'Create Viewer link'}
+          </button>}
+          {!isViewer && url.includes('#access=') && (
+            <button type="button" className="btn btn-sm" onClick={() => {
+              setUrl(`${window.location.origin}/board/${boardId}`);
+              setCopied(null);
+            }}>
+              Use normal board link
+            </button>
+          )}
           <label className="field-label" htmlFor="share-url">
             Board link
           </label>
@@ -163,7 +193,9 @@ export function ShareMenu({ boardId }: { boardId: string }) {
             </button>
           </div>
           <p className="small share-feedback" role="status">
+            {copied === 'created' && 'Viewer link created.'}
             {copied === 'yes' && 'Link copied.'}
+            {copied === 'error' && 'Could not create Viewer link.'}
             {copied === 'failed' && 'Press Ctrl/⌘+C to copy the selected link.'}
           </p>
           <label className="field-label" htmlFor="display-name">

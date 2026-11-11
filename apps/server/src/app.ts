@@ -12,16 +12,17 @@ export interface AppDeps {
   checks?: Record<string, () => Promise<boolean>>;
   /** Board persistence. When omitted the board API is not mounted. */
   boards?: BoardService;
+  allowLegacyClaim?: boolean;
 }
 
-export function createApp({ logger, checks = {}, boards }: AppDeps): Express {
+export function createApp({ logger, checks = {}, boards, allowLegacyClaim = false }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/healthz' } }));
   // Board routes carry whole documents and parse their own, larger, body. Mounted first so the
   // small global limit below never applies to them.
-  if (boards) app.use('/api/v1/boards', createBoardsRouter(boards));
+  if (boards) app.use('/api/v1/boards', createBoardsRouter(boards, { allowLegacyClaim }));
   app.use(express.json({ limit: '256kb' }));
 
   /** Liveness: the process is up. Never touches dependencies. */

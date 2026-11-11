@@ -56,6 +56,9 @@ importers:
       socket.io:
         specifier: ^4.8.4
         version: 4.8.4
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       yjs:
         specifier: ^13.6.33
         version: 13.6.33
@@ -75,9 +78,6 @@ importers:
       socket.io-client:
         specifier: ^4.8.4
         version: 4.8.4
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
       typescript:
         specifier: ~6.0.3
         version: 6.0.3

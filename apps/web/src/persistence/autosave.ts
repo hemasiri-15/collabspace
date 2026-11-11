@@ -29,6 +29,7 @@ export interface SaveSnapshot {
 export interface AutosaveOptions {
   doc: BoardDoc;
   boardId: string;
+  accessToken: string;
   /** The revision the document was loaded at. */
   revision: number;
   api: Pick<BoardsApi, 'saveDocument'>;
@@ -58,8 +59,8 @@ export interface AutosaveOptions {
  * document changes per edit, not per pointer move; the debounce coalesces bursts of edits.
  */
 export class AutosaveController {
-  private readonly o: Required<Omit<AutosaveOptions, 'doc' | 'api' | 'boardId' | 'revision'>> &
-    Pick<AutosaveOptions, 'doc' | 'api' | 'boardId'>;
+  private readonly o: Required<Omit<AutosaveOptions, 'doc' | 'api' | 'boardId' | 'revision' | 'accessToken'>> &
+    Pick<AutosaveOptions, 'doc' | 'api' | 'boardId' | 'accessToken'>;
   private revision: number;
   private generation = 0;
   private savedGeneration = 0;
@@ -219,7 +220,7 @@ export class AutosaveController {
           board: await this.o.api.saveDocument(this.o.boardId, {
             baseRevision,
             document: { format: DOCUMENT_FORMAT, state: bytesToBase64(state) },
-          }),
+          }, this.o.accessToken),
         };
       } catch (error) {
         outcome = { error };

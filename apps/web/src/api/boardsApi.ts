@@ -2,6 +2,8 @@ import {
   API_PREFIX,
   boardListResponseSchema,
   boardResponseSchema,
+  createBoardResponseSchema,
+  createViewerShareResponseSchema,
   boardWithDocumentResponseSchema,
   type BoardSummary,
   type CreateBoardRequest,
@@ -48,17 +50,29 @@ export interface BoardsApi {
     q?: string;
     signal?: AbortSignal;
   }): Promise<BoardPage>;
-  create(request?: CreateBoardRequest): Promise<BoardSummary>;
+  create(request?: CreateBoardRequest): Promise<{ board: BoardSummary; editorToken: string }>;
   get(
     id: string,
+    accessToken: string,
     signal?: AbortSignal,
   ): Promise<{ board: BoardSummary; document: DocumentPayload }>;
-  rename(id: string, title: string): Promise<BoardSummary>;
-  saveDocument(id: string, request: SaveDocumentRequest): Promise<BoardSummary>;
-  remove(id: string): Promise<void>;
+  rename(id: string, title: string, accessToken: string): Promise<BoardSummary>;
+  saveDocument(id: string, request: SaveDocumentRequest, accessToken: string): Promise<BoardSummary>;
+  remove(id: string, accessToken: string): Promise<void>;
+  createViewerShare(id: string, accessToken: string): Promise<string>;
+  claimLegacyEditorToken(id: string): Promise<string>;
 }
 
 const REQUEST_TIMEOUT_MS = 20_000;
+
+const claimEditorSchema: Schema<{ editorToken: string }> = {
+  safeParse(value) {
+    const token = (value as { editorToken?: unknown } | null)?.editorToken;
+    return typeof token === 'string' && /^[A-Za-z0-9_-]{40,128}$/.test(token)
+      ? { success: true, data: { editorToken: token } }
+      : { success: false };
+  },
+};
 
 export function createHttpBoardsApi(
   fetchImpl: typeof fetch = (...args) => fetch(...args),
@@ -68,7 +82,7 @@ export function createHttpBoardsApi(
     method: string,
     path: string,
     schema: Schema<T> | null,
-    options: { body?: unknown; signal?: AbortSignal } = {},
+    options: { body?: unknown; signal?: AbortSignal; accessToken?: string } = {},
   ): Promise<T> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -79,7 +93,10 @@ export function createHttpBoardsApi(
       response = await fetchImpl(`${baseUrl}${API_PREFIX}${path}`, {
         method,
         signal: controller.signal,
-        headers: options.body === undefined ? {} : { 'content-type': 'application/json' },
+        headers: {
+          ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(options.accessToken ? { authorization: `Bearer ${options.accessToken}` } : {}),
+        },
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       });
     } catch (err) {
@@ -124,26 +141,46 @@ export function createHttpBoardsApi(
       const qs = q.size ? `?${q}` : '';
       return request('GET', `/boards${qs}`, boardListResponseSchema, { signal });
     },
-    create: async (body = {}) =>
-      (await request('POST', '/boards', boardResponseSchema, { body })).board,
-    get: (id, signal) =>
+    create: (body = {}) =>
+      request('POST', '/boards', createBoardResponseSchema, { body }),
+    get: (id, accessToken, signal) =>
       request('GET', `/boards/${encodeURIComponent(id)}`, boardWithDocumentResponseSchema, {
         signal,
+        accessToken,
       }),
-    rename: async (id, title) =>
+    rename: async (id, title, accessToken) =>
       (
         await request('PATCH', `/boards/${encodeURIComponent(id)}`, boardResponseSchema, {
           body: { title },
+          accessToken,
         })
       ).board,
-    saveDocument: async (id, body) =>
+    saveDocument: async (id, body, accessToken) =>
       (
         await request('PUT', `/boards/${encodeURIComponent(id)}/document`, boardResponseSchema, {
           body,
+          accessToken,
         })
       ).board,
-    remove: async (id) => {
-      await request('DELETE', `/boards/${encodeURIComponent(id)}`, null);
+    claimLegacyEditorToken: async (id) => {
+      const result = await request(
+        'POST',
+        `/boards/${encodeURIComponent(id)}/claim-editor`,
+        claimEditorSchema,
+      );
+      return result.editorToken;
+    },
+    createViewerShare: async (id, accessToken) => {
+      const result = await request(
+        'POST',
+        `/boards/${encodeURIComponent(id)}/shares`,
+        createViewerShareResponseSchema,
+        { accessToken },
+      );
+      return result.viewerToken;
+    },
+    remove: async (id, accessToken) => {
+      await request('DELETE', `/boards/${encodeURIComponent(id)}`, null, { accessToken });
     },
   };
 }

@@ -35,6 +35,61 @@ describe('PgBoardRepository', () => {
     expect(Buffer.from(stored!.state)).toEqual(Buffer.from(emptyState()));
   });
 
+  it('stores and validates editor and viewer access tokens', async () => {
+    const board = await blank('Access test');
+
+    expect(await repo.setEditorTokenHash(board.id, 'editor-hash')).toBe(true);
+    expect(await repo.findBoardAccess('editor-hash')).toEqual({
+      boardId: board.id,
+      role: 'editor',
+    });
+
+    expect(await repo.createViewerShare(board.id, 'viewer-hash')).toBe(true);
+    expect(await repo.findBoardAccess('viewer-hash')).toEqual({
+      boardId: board.id,
+      role: 'viewer',
+    });
+
+    expect(await repo.revokeViewerShare(board.id, 'viewer-hash')).toBe(true);
+    expect(await repo.findBoardAccess('viewer-hash')).toBeNull();
+    expect(await repo.findBoardAccess('editor-hash')).toEqual({
+      boardId: board.id,
+      role: 'editor',
+    });
+  });
+
+  it('allows an existing board to be claimed only once', async () => {
+    const board = await blank('Legacy board');
+
+    expect(await repo.claimEditorTokenHash(board.id, 'first-hash')).toBe(true);
+    expect(await repo.claimEditorTokenHash(board.id, 'second-hash')).toBe(false);
+    expect(await repo.findBoardAccess('first-hash')).toEqual({
+      boardId: board.id,
+      role: 'editor',
+    });
+    expect(await repo.findBoardAccess('second-hash')).toBeNull();
+  });
+
+  it('does not create viewer shares for missing boards', async () => {
+    expect(await repo.createViewerShare('missing-board-id', 'viewer-hash')).toBe(false);
+  });
+
+  it('allows an existing board to be claimed only once', async () => {
+    const board = await blank('Legacy board');
+
+    expect(await repo.claimEditorTokenHash(board.id, 'first-hash')).toBe(true);
+    expect(await repo.claimEditorTokenHash(board.id, 'second-hash')).toBe(false);
+    expect(await repo.findBoardAccess('first-hash')).toEqual({
+      boardId: board.id,
+      role: 'editor',
+    });
+    expect(await repo.findBoardAccess('second-hash')).toBeNull();
+  });
+
+  it('does not create viewer shares for missing boards', async () => {
+    expect(await repo.createViewerShare('missing-board-id', 'viewer-hash')).toBe(false);
+  });
+
   it('rejects duplicate ids and invalid ids at the database', async () => {
     await blank('A', 'board-aaaa');
     await expect(blank('B', 'board-aaaa')).rejects.toThrow();

@@ -118,6 +118,7 @@ export function attachRealtime(http: HttpServer, opts: RealtimeOptions): Realtim
           headers: socket.handshake.headers,
           address: socket.handshake.address,
           boardId: parsed.data.boardId,
+          accessToken: parsed.data.accessToken,
           requestedName: parsed.data.displayName,
         });
         if (!decision.ok) return fail('forbidden');
@@ -150,6 +151,10 @@ export function attachRealtime(http: HttpServer, opts: RealtimeOptions): Realtim
           .map((m) => m.participant);
         member = { participant, room, socket };
         members.set(socket.id, member);
+        logger.info(
+          { socketId: socket.id, boardId: room.boardId, participantId: participant.id, memberCount: members.size },
+          'realtime participant joined',
+        );
         void socket.join(roomName(room.boardId));
         socket.to(roomName(room.boardId)).emit(EVT.joined, participant);
         reply({
@@ -225,6 +230,10 @@ export function attachRealtime(http: HttpServer, opts: RealtimeOptions): Realtim
       member = null;
       if (!m) return;
       members.delete(socket.id);
+      logger.info(
+        { socketId: socket.id, boardId: m.room.boardId, participantId: m.participant.id, memberCount: members.size },
+        'realtime participant left',
+      );
       io.to(roomName(m.room.boardId)).emit(EVT.left, { id: m.participant.id });
       void manager.release(m.room);
     });

@@ -50,6 +50,7 @@ export interface PresenceSnapshot {
 export interface CollabOptions {
   doc: BoardDoc;
   boardId: string;
+  accessToken: string;
   socket: RealtimeSocket;
   displayName?: string;
   /** How long to wait for the server to acknowledge before treating the connection as broken. */
@@ -73,6 +74,11 @@ export interface CollabOptions {
  * "Saved" is derived from the server's `persisted` notices, not from acknowledgements: an
  * acknowledgement only means the server applied the update in memory.
  */
+type BrowserEventTarget = {
+  addEventListener(type: 'offline' | 'online', listener: () => void): void;
+  removeEventListener(type: 'offline' | 'online', listener: () => void): void;
+};
+
 export class CollabClient {
   private bound = false;
   private readonly o: Required<Omit<CollabOptions, 'displayName'>> & { displayName?: string };
@@ -91,6 +97,8 @@ export class CollabClient {
   private started = false;
   private joined = false;
   private everConnected = false;
+  private browserOffline = false;
+  private browserEventTarget: BrowserEventTarget | null = null;
   private stopRetry = false;
   private connectionGen = 0;
   private inflight = 0;
@@ -137,6 +145,16 @@ export class CollabClient {
     if (this.started) return;
     this.started = true;
     this.stopRetry = false;
+    const browser = globalThis as typeof globalThis & {
+      navigator?: { onLine?: boolean };
+      window?: BrowserEventTarget;
+    };
+    this.browserOffline = browser.navigator?.onLine === false;
+    if (browser.window) {
+      this.browserEventTarget = browser.window;
+      browser.window.addEventListener('offline', this.onBrowserOffline);
+      browser.window.addEventListener('online', this.onBrowserOnline);
+    }
     const s = this.o.socket;
     // Bind once: start() may run again after stop() (React StrictMode, remounts) and the socket
     // has no `off`. The handlers ignore events while not started.
@@ -156,7 +174,10 @@ export class CollabClient {
       s.on(EVT.selection, this.onPeerSelection);
     }
     this.unsubscribeDoc = this.o.doc.onUpdate(this.onLocalUpdate);
-    if (s.connected) this.onConnect();
+    if (this.browserOffline) {
+      s.disconnect();
+      this.set({ connection: 'offline', message: 'You are offline. Changes will sync when you reconnect.' }, true);
+    } else if (s.connected) this.onConnect();
     else s.connect();
   }
 
@@ -165,6 +186,9 @@ export class CollabClient {
     if (!this.started) return;
     this.started = false;
     this.connectionGen++;
+    this.browserEventTarget?.removeEventListener('offline', this.onBrowserOffline);
+    this.browserEventTarget?.removeEventListener('online', this.onBrowserOnline);
+    this.browserEventTarget = null;
     this.unsubscribeDoc?.();
     this.unsubscribeDoc = null;
     for (const t of [this.retryTimer, this.cursorTimer, this.selectionTimer])
@@ -205,7 +229,7 @@ export class CollabClient {
   // ------------------------------------------------------------- connection
 
   private readonly onConnect = (): void => {
-    if (!this.started) return;
+    if (!this.started || this.browserOffline) return;
     const gen = ++this.connectionGen;
     this.joined = false;
     this.inflight = 0;
@@ -214,6 +238,7 @@ export class CollabClient {
       EVT.join,
       {
         boardId: this.o.boardId,
+        accessToken: this.o.accessToken,
         stateVector: this.o.doc.encodeStateVector(),
         ...(this.o.displayName ? { displayName: this.o.displayName } : {}),
       },
@@ -226,7 +251,7 @@ export class CollabClient {
   };
 
   private onJoined(gen: number, res: JoinResult): void {
-    if (gen !== this.connectionGen) return;
+    if (gen !== this.connectionGen || this.browserOffline) return;
     if (!res.ok) {
       this.onJoinFailed(res.code);
       return;
@@ -284,6 +309,10 @@ export class CollabClient {
     this.others.clear();
     this.clearPresence();
     if (this.stopRetry) return;
+    if (this.browserOffline) {
+      this.set({ connection: 'offline', participants: [], message: 'You are offline. Changes will sync when you reconnect.' }, true);
+      return;
+    }
     this.set({ connection: 'reconnecting', participants: [], message: null }, true);
     // The server kicked us (e.g. repeated protocol violations): socket.io will not retry by itself.
     if (reason === 'io server disconnect') this.reconnectSoon(2000);
@@ -291,10 +320,34 @@ export class CollabClient {
 
   private readonly onConnectError = (): void => {
     if (!this.started || this.stopRetry) return;
+    if (this.browserOffline) {
+      this.set({ connection: 'offline', message: 'You are offline. Changes will sync when you reconnect.' }, true);
+      return;
+    }
     this.set({
       connection: this.everConnected ? 'reconnecting' : 'offline',
       message: 'Cannot reach the server. Retrying…',
     });
+  };
+
+  private readonly onBrowserOffline = (): void => {
+    if (!this.started || this.browserOffline) return;
+    this.browserOffline = true;
+    this.connectionGen++;
+    this.joined = false;
+    if (this.inflight > 0) this.offlineDirty = true;
+    this.inflight = 0;
+    this.others.clear();
+    this.clearPresence();
+    this.o.socket.disconnect();
+    this.set({ connection: 'offline', participants: [], message: 'You are offline. Changes will sync when you reconnect.' }, true);
+  };
+
+  private readonly onBrowserOnline = (): void => {
+    if (!this.started || !this.browserOffline) return;
+    this.browserOffline = false;
+    this.set({ connection: 'reconnecting', message: null }, true);
+    this.o.socket.connect();
   };
 
   private reconnectSoon(ms: number): void {
@@ -327,7 +380,7 @@ export class CollabClient {
   private readonly onLocalUpdate = (update: Uint8Array, origin: unknown): void => {
     // Remote, storage and server-repair updates are already known to the server.
     if (origin === REMOTE_ORIGIN || origin === 'storage' || origin === REPAIR_ORIGIN) return;
-    if (this.joined && this.o.socket.connected) this.send(update);
+    if (!this.browserOffline && this.joined && this.o.socket.connected) this.send(update);
     else {
       this.offlineDirty = true;
       this.set({}, true);
@@ -452,7 +505,7 @@ export class CollabClient {
   // ------------------------------------------------------------- snapshot
 
   private computeSync(): SyncState {
-    const connected = this.joined && this.o.socket.connected;
+    const connected = !this.browserOffline && this.joined && this.o.socket.connected;
     if (!connected) return this.offlineDirty || this.inflight > 0 ? 'pending' : this.durable();
     if (this.offlineDirty || this.inflight > 0) return 'saving';
     return this.durable();

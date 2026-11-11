@@ -3,6 +3,7 @@ import { createId, DOCUMENT_FORMAT, type BoardSummary } from '@collabspace/share
 import { base64ToBytes, bytesToBase64 } from '../api/base64';
 import { ApiError, NetworkError, type BoardsApi } from '../api/boardsApi';
 import type { SampleBoard } from '../board/sampleBoards';
+import { saveEditorToken } from '../persistence/boardAccess';
 
 interface Row {
   summary: BoardSummary;
@@ -42,6 +43,7 @@ export class FakeBoardsApi implements BoardsApi {
       objectCount: doc.size,
     };
     this.rows.set(id, { summary, state: doc.encodeState() });
+    saveEditorToken(id, 'fake-editor-token-123456789012345678901234');
     return summary;
   }
 
@@ -88,7 +90,7 @@ export class FakeBoardsApi implements BoardsApi {
       objectCount: doc.size,
     };
     this.rows.set(id, { summary, state: doc.encodeState() });
-    return summary;
+    return { board: summary, editorToken: 'fake-editor-token-123456789012345678901234' };
   }
 
   async get(id: string) {
@@ -133,6 +135,17 @@ export class FakeBoardsApi implements BoardsApi {
       updatedAt: this.tick(),
     };
     return row.summary;
+  }
+
+  async createViewerShare(id: string) {
+    this.guard();
+    return 'fake-viewer-token-123456789012345678901234';
+  }
+
+  async claimLegacyEditorToken(id: string) {
+    this.guard();
+    if (!this.rows.has(id)) throw new ApiError(404, 'not_found', 'Board not found.');
+    return 'fake-editor-token-123456789012345678901234';
   }
 
   async remove(id: string) {

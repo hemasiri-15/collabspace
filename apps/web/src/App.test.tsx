@@ -642,8 +642,9 @@ describe('collaboration UI', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create Viewer link' }));
     const input = screen.getByLabelText('Board link') as HTMLInputElement;
-    expect(input.value).toBe(`${window.location.origin}/board/${board.id}`);
+    await waitFor(() => expect(input.value).toContain(`#access=`));
     await userEvent.click(screen.getByRole('button', { name: /copy link/i }));
     expect(writeText).toHaveBeenCalledWith(input.value);
     expect(await screen.findByText('Link copied.')).toBeInTheDocument();
@@ -659,6 +660,7 @@ describe('collaboration UI', () => {
       configurable: true,
     });
 
+    window.location.hash = '#access=fake-viewer-token-123456789012345678901234';
     renderAt(`/board/${board.id}`);
 
     await screen.findByText('You have view-only access. Editing is disabled.');
@@ -666,7 +668,7 @@ describe('collaboration UI', () => {
 
     const input = screen.getByLabelText('Board link') as HTMLInputElement;
 
-    expect(input.value).toBe(`${window.location.origin}/board/${board.id}`);
+    expect(input.value).toBe(`${window.location.origin}/board/${board.id}#access=fake-viewer-token-123456789012345678901234`);
 
     await userEvent.click(screen.getByRole('button', { name: /copy link/i }));
 

@@ -11,6 +11,7 @@ const summary = {
   revision: 0,
   objectCount: 0,
 };
+const token = 'fake-editor-token-123456789012345678901234';
 const reply = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
@@ -30,7 +31,7 @@ describe('http boards api', () => {
   it('sends the right requests', async () => {
     const f = vi.fn(async () => reply(200, { board: summary }));
     const api = client(f as unknown as typeof fetch);
-    await api.rename('board-12345', 'New');
+    await api.rename('board-12345', 'New', token);
     expect(f).toHaveBeenCalledWith(
       'http://x/api/v1/boards/board-12345',
       expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ title: 'New' }) }),
@@ -38,7 +39,7 @@ describe('http boards api', () => {
     await api.saveDocument('board-12345', {
       baseRevision: 3,
       document: { format: 'yjs-v1', state: 'AAA=' },
-    });
+    }, token);
     expect(f).toHaveBeenLastCalledWith(
       'http://x/api/v1/boards/board-12345/document',
       expect.objectContaining({ method: 'PUT' }),
@@ -60,7 +61,7 @@ describe('http boards api', () => {
         error: { code: 'revision_conflict', message: 'stale', details: { currentRevision: 4 } },
       })) as unknown as typeof fetch);
     const err = await api
-      .saveDocument('board-12345', { baseRevision: 0, document: { format: 'yjs-v1', state: '' } })
+      .saveDocument('board-12345', { baseRevision: 0, document: { format: 'yjs-v1', state: '' } }, token)
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({
@@ -88,7 +89,7 @@ describe('http boards api', () => {
     );
     await expect(bad.list()).rejects.toMatchObject({ status: 502, code: 'http_error' });
     const del = client((async () => reply(204)) as unknown as typeof fetch);
-    await expect(del.remove('board-12345')).resolves.toBeUndefined();
+    await expect(del.remove('board-12345', token)).resolves.toBeUndefined();
   });
 
   it('lets caller cancellation propagate instead of reporting a network error', async () => {
@@ -101,7 +102,7 @@ describe('http boards api', () => {
           );
         })) as unknown as typeof fetch,
     );
-    const p = api.get('board-12345', controller.signal);
+    const p = api.get('board-12345', token, controller.signal);
     controller.abort();
     await expect(p).rejects.toMatchObject({ name: 'AbortError' });
   });

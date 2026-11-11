@@ -71,6 +71,7 @@ const bytes = z.instanceof(Uint8Array);
 export const joinPayloadSchema = z
   .object({
     boardId: boardIdSchema,
+    accessToken: z.string().min(40).max(128),
     stateVector: bytes.refine((b) => b.length <= REALTIME_LIMITS.maxStateVectorBytes, 'too large'),
     displayName: z.string().max(200).optional(),
   })

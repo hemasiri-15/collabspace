@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import {
   CURRENT_SCHEMA_VERSION,
   type BoardSummary,
@@ -32,16 +33,54 @@ export class BoardService {
     private readonly live?: LiveBoards,
   ) {}
 
-  async create(input: CreateBoardRequest & { title?: string }): Promise<BoardSummary> {
+  async create(input: CreateBoardRequest & { title?: string }): Promise<{
+    board: BoardSummary;
+    editorToken: string;
+  }> {
     const title = input.title ?? DEFAULT_TITLE;
     const kind = input.kind ?? 'whiteboard';
     const decoded = input.document ? decodeDocument(input.document) : null;
-    return this.repo.create({
+    const editorToken = randomBytes(32).toString('base64url');
+    const editorTokenHash = hashAccessToken(editorToken);
+    const board = await this.repo.create({
       title,
       kind,
       state: decoded?.state ?? emptyState(),
       objectCount: decoded?.objectCount ?? 0,
+      editorTokenHash,
     });
+    return { board, editorToken };
+  }
+
+  async claimLegacyBoard(id: string): Promise<string> {
+    const token = randomBytes(32).toString('base64url');
+    const claimed = await this.repo.claimEditorTokenHash(id, hashAccessToken(token));
+    if (!claimed) {
+      throw new HttpError(409, 'conflict', 'This board already has an access token or does not exist.');
+    }
+    return token;
+  }
+
+  async authorize(id: string, token: string): Promise<'editor' | 'viewer'> {
+    const board = await this.repo.get(id);
+    if (!board) throw notFound();
+
+    const access = await this.repo.findBoardAccess(hashAccessToken(token));
+    if (!access || access.boardId !== id) {
+      throw new HttpError(403, 'forbidden', 'You do not have access to this board.');
+    }
+    return access.role;
+  }
+
+  async createViewerShare(id: string, editorToken: string): Promise<string> {
+    const role = await this.authorize(id, editorToken);
+    if (role !== 'editor') {
+      throw new HttpError(403, 'forbidden', 'Only an editor can create viewer links.');
+    }
+    const viewerToken = randomBytes(32).toString('base64url');
+    const created = await this.repo.createViewerShare(id, hashAccessToken(viewerToken));
+    if (!created) throw notFound();
+    return viewerToken;
   }
 
   async list(options: { limit: number; cursor?: string; q?: string }) {
@@ -127,4 +166,9 @@ export class BoardService {
 
 function notFound(): HttpError {
   return new HttpError(404, 'not_found', 'Board not found.');
+}
+
+
+export function hashAccessToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
 }

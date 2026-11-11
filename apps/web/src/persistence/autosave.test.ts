@@ -66,6 +66,7 @@ function setup(options: Partial<ConstructorParameters<typeof AutosaveController>
   const controller = new AutosaveController({
     doc,
     boardId: 'board-12345',
+    accessToken: 'fake-editor-token-123456789012345678901234',
     revision: 0,
     api: server.api,
     debounceMs: 800,

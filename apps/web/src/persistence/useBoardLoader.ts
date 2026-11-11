@@ -6,10 +6,11 @@ import { ApiError, NetworkError } from '../api/boardsApi';
 import { useBoardsApi } from '../api/BoardsApiContext';
 import { createBoardStorage } from './boardStorage';
 import { saveCachedBoard } from './boardIndex';
+import { getBoardAccessToken, saveEditorToken } from './boardAccess';
 
 export type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; board: BoardSummary; doc: BoardDoc }
+  | { status: 'ready'; board: BoardSummary; doc: BoardDoc; accessToken: string }
   | { status: 'not-found' }
   | { status: 'unreadable'; message: string }
   | { status: 'error'; message: string; offline: boolean };
@@ -31,6 +32,27 @@ export function useBoardLoader(boardId: string): {
     setState({ status: 'loading' });
 
     async function load() {
+      let accessToken = getBoardAccessToken(boardId);
+      if (!accessToken) {
+        try {
+          accessToken = await api.claimLegacyEditorToken(boardId);
+          saveEditorToken(boardId, accessToken);
+        } catch (err) {
+          if (!cancelled) {
+            if (err instanceof ApiError && err.status === 404) {
+              setState({ status: 'not-found' });
+            } else {
+              setState({
+                status: 'error',
+                offline: false,
+                message: err instanceof ApiError ? err.message : 'Could not recover this board’s Editor access.',
+              });
+            }
+          }
+          return;
+        }
+      }
+
       try {
         const currentDoc = new BoardDoc();
         doc = currentDoc;
@@ -46,6 +68,7 @@ export function useBoardLoader(boardId: string): {
         try {
           const { board, document } = await api.get(
             boardId,
+            accessToken,
             controller.signal,
           );
 
@@ -74,7 +97,7 @@ export function useBoardLoader(boardId: string): {
 
           if (cancelled) return;
 
-          setState({ status: 'ready', board, doc: currentDoc });
+          setState({ status: 'ready', board, doc: currentDoc, accessToken });
         } catch (err) {
           if (cancelled) return;
 
@@ -95,6 +118,7 @@ export function useBoardLoader(boardId: string): {
                 status: 'ready',
                 board: cachedBoard,
                 doc: currentDoc,
+                accessToken,
               });
               return;
             }

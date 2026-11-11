@@ -66,7 +66,7 @@ describe('CollabClient', () => {
     });
     const doc = new BoardDoc();
     const sock = new ScriptSocket();
-    const c = new CollabClient({ doc, boardId: 'b', socket: sock });
+    const c = new CollabClient({ doc, boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock });
     c.start();
     const asBuf = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
     sock.join().ack({
@@ -81,7 +81,7 @@ describe('CollabClient', () => {
   it('survives stop() then start() on the same socket without double-handling events', () => {
     const doc = new BoardDoc();
     const sock = new ScriptSocket();
-    const c = new CollabClient({ doc, boardId: 'b', socket: sock });
+    const c = new CollabClient({ doc, boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock });
     c.start();
     c.stop();
     c.start();
@@ -95,7 +95,7 @@ describe('CollabClient', () => {
   it('does not report saved until the server confirms persistence', () => {
     const doc = new BoardDoc();
     const sock = new ScriptSocket();
-    const c = new CollabClient({ doc, boardId: 'b', socket: sock });
+    const c = new CollabClient({ doc, boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock });
     c.start();
     sock.join().ack(okJoin(doc));
     expect(c.getSnapshot().sync).toBe('saved');
@@ -122,7 +122,7 @@ describe('CollabClient', () => {
   it('does not report saved when the server rejects an update as forbidden', () => {
     const doc = new BoardDoc();
     const sock = new ScriptSocket();
-    const c = new CollabClient({ doc, boardId: 'b', socket: sock });
+    const c = new CollabClient({ doc, boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock });
     c.start();
     sock.join().ack(okJoin(doc));
 
@@ -150,7 +150,7 @@ describe('CollabClient', () => {
     try {
       const doc = new BoardDoc();
       const sock = new ScriptSocket();
-      const c = new CollabClient({ doc, boardId: 'b', socket: sock, ackTimeoutMs: 1000 });
+      const c = new CollabClient({ doc, boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock, ackTimeoutMs: 1000 });
       c.start();
       sock.join().ack(okJoin(doc));
       doc.add({
@@ -179,7 +179,7 @@ describe('CollabClient', () => {
     ['unsupported', 'error'],
   ] as const)('join failure %s ends in %s and stops retrying', (code, connection) => {
     const sock = new ScriptSocket();
-    const c = new CollabClient({ doc: new BoardDoc(), boardId: 'b', socket: sock });
+    const c = new CollabClient({ doc: new BoardDoc(), boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock });
     c.start();
     sock.join().ack({ ok: false, code });
     expect(c.getSnapshot().connection).toBe(connection);
@@ -190,7 +190,7 @@ describe('CollabClient', () => {
   it('forgets the previous server counter when the server epoch changes', () => {
     const doc = new BoardDoc();
     const sock = new ScriptSocket();
-    const c = new CollabClient({ doc, boardId: 'b', socket: sock });
+    const c = new CollabClient({ doc, boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock });
     c.start();
     sock.join().ack(okJoin(doc, { epoch: 'e1' }));
     doc.add({
@@ -216,4 +216,53 @@ describe('CollabClient', () => {
     expect(c.getSnapshot().sync).toBe('saved');
     c.stop();
   });
+
+  it('queues edits while the browser is offline and syncs them after reconnecting', () => {
+    const browserEvents = new EventTarget();
+    vi.stubGlobal('window', browserEvents);
+
+    const doc = new BoardDoc();
+    const sock = new ScriptSocket();
+    const c = new CollabClient({ doc, boardId: 'b', accessToken: 'test-access-token-12345678901234567890', socket: sock });
+
+    try {
+      c.start();
+      sock.join().ack(okJoin(doc));
+      const serverStateVector = doc.encodeStateVector();
+      const updatesBeforeOffline = sock.emitted.filter((e) => e.event === EVT.update).length;
+
+      browserEvents.dispatchEvent(new Event('offline'));
+      expect(c.getSnapshot().connection).toBe('offline');
+
+      doc.add({
+        type: 'rectangle',
+        x: 0,
+        y: 0,
+        width: 5,
+        height: 5,
+        fill: 'transparent',
+        stroke: 'auto',
+        strokeWidth: 2,
+      });
+
+      expect(sock.emitted.filter((e) => e.event === EVT.update)).toHaveLength(updatesBeforeOffline);
+      expect(c.getSnapshot().sync).toBe('pending');
+
+      browserEvents.dispatchEvent(new Event('online'));
+      expect(sock.connects).toBe(2);
+
+      sock.join().ack(okJoin(doc, { stateVector: serverStateVector }));
+
+      const updatesAfterReconnect = sock.emitted.filter((e) => e.event === EVT.update);
+      expect(updatesAfterReconnect).toHaveLength(updatesBeforeOffline + 1);
+      expect(c.getSnapshot().connection).toBe('connected');
+
+      const ack = updatesAfterReconnect.at(-1)!.args[1] as (r: unknown) => void;
+      ack({ ok: true, seq: 1 });
+    } finally {
+      c.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBoardsApi } from '../api/BoardsApiContext';
+import { saveEditorToken } from '../persistence/boardAccess';
 import {
   TEMPLATE_CATEGORIES,
   type TemplateCategory,
@@ -52,7 +53,8 @@ export function Dashboard() {
   const createBlank = () =>
     guarded(async () => {
       const board = await api.create({});
-      navigate(`/board/${board.id}`);
+      saveEditorToken(board.board.id, board.editorToken);
+      navigate(`/board/${board.board.id}`);
     });
 
   /** Builds a fresh, validated copy of the template and saves it as the user's own board. */
@@ -63,7 +65,8 @@ export function Dashboard() {
           title: template.name,
           document: templateDocumentPayload(template),
         });
-        navigate(`/board/${board.id}`);
+        saveEditorToken(board.board.id, board.editorToken);
+      navigate(`/board/${board.board.id}`);
       } finally {
         setSelectedTemplate(null);
       }

@@ -33,8 +33,8 @@ const tables = async () =>
 describe('migrations', () => {
   it('applies the shipped migrations to an empty database', async () => {
     const result = await migrate(t.db);
-    expect(result.applied).toEqual(['0001', '0002']);
-    expect(await tables()).toEqual(['board_documents', 'boards', 'schema_migrations']);
+    expect(result.applied).toEqual(['0001', '0002', '0003']);
+    expect(await tables()).toEqual(['board_documents', 'board_shares', 'boards', 'schema_migrations']);
     expect(await isSchemaCurrent(t.db)).toBe(true);
   });
 
@@ -43,14 +43,14 @@ describe('migrations', () => {
     await t.db.query("INSERT INTO boards (id, title) VALUES ('keep-me-1', 'Keep')");
     const again = await migrate(t.db);
     expect(again.applied).toEqual([]);
-    expect(again.alreadyApplied).toEqual(['0001', '0002']);
+    expect(again.alreadyApplied).toEqual(['0001', '0002', '0003']);
     const { rows } = await t.db.query('SELECT title FROM boards');
     expect(rows).toEqual([{ title: 'Keep' }]);
   });
 
   it('serialises concurrent runners without duplicate application', async () => {
     const results = await Promise.all([migrate(t.db), migrate(t.db), migrate(t.db)]);
-    expect(results.flatMap((r) => r.applied)).toEqual(['0001', '0002']);
+    expect(results.flatMap((r) => r.applied)).toEqual(['0001', '0002', '0003']);
   });
 
   it('applies new migrations in numeric order and records them', async () => {
@@ -118,11 +118,11 @@ describe('upgrading existing data', () => {
     await t.db.query(
       "INSERT INTO board_documents (board_id, format, state, object_count) VALUES ('legacy-board-1', 'yjs-v1', '\\x0000', 0)",
     );
-    expect((await migrate(t.db)).applied).toEqual(['0002']);
+    expect((await migrate(t.db)).applied).toEqual(['0002', '0003']);
     const { rows } = await t.db.query(
-      'SELECT b.kind, d.schema_version FROM boards b JOIN board_documents d ON d.board_id = b.id',
+      'SELECT b.kind, d.schema_version, b.editor_token_hash FROM boards b JOIN board_documents d ON d.board_id = b.id',
     );
-    expect(rows).toEqual([{ kind: 'whiteboard', schema_version: 1 }]);
+    expect(rows).toEqual([{ kind: 'whiteboard', schema_version: 1, editor_token_hash: null }]);
     await expect(
       t.db.query("UPDATE boards SET kind = 'slides' WHERE id = 'legacy-board-1'"),
     ).rejects.toThrow();

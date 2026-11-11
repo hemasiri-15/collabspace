@@ -3,6 +3,7 @@ import type { BoardSummary } from '@collabspace/shared';
 import { ApiError, NetworkError } from '../api/boardsApi';
 import { useBoardsApi } from '../api/BoardsApiContext';
 import { getCachedBoards, removeCachedBoard, updateCachedBoard } from './boardIndex';
+import { getSavedEditorToken } from './boardAccess';
 
 export type ListState =
   | { status: 'loading' }
@@ -107,7 +108,9 @@ export function useBoards(query = '') {
 
   const rename = useCallback(
     async (id: string, title: string) => {
-      const board = await api.rename(id, title);
+      const token = getSavedEditorToken(id);
+      if (!token) throw new Error('Editor access is not available for this board.');
+      const board = await api.rename(id, title, token);
       patchItem(board);
       updateCachedBoard(board);
     },
@@ -117,7 +120,9 @@ export function useBoards(query = '') {
   const remove = useCallback(
     async (id: string) => {
       try {
-        await api.remove(id);
+        const token = getSavedEditorToken(id);
+        if (!token) throw new Error('Editor access is not available for this board.');
+        await api.remove(id, token);
       } catch (err) {
         // Already gone is the outcome the user wanted.
         if (!(err instanceof ApiError && err.status === 404)) throw err;

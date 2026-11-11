@@ -19,6 +19,7 @@ export interface BoardRepository {
     kind: DocumentKind;
     state: Uint8Array;
     objectCount: number;
+    editorTokenHash?: string;
   }): Promise<BoardSummary>;
   list(options: {
     limit: number;
@@ -34,6 +35,11 @@ export interface BoardRepository {
     objectCount: number;
   }): Promise<SaveResult>;
   delete(id: string): Promise<boolean>;
+  setEditorTokenHash(id: string, tokenHash: string): Promise<boolean>;
+  claimEditorTokenHash(id: string, tokenHash: string): Promise<boolean>;
+  findBoardAccess(tokenHash: string): Promise<{ boardId: string; role: 'editor' | 'viewer' } | null>;
+  createViewerShare(boardId: string, tokenHash: string): Promise<boolean>;
+  revokeViewerShare(boardId: string, tokenHash: string): Promise<boolean>;
 }
 
 export interface StoredBoard {
@@ -112,15 +118,15 @@ export class PgBoardRepository implements BoardRepository {
     kind: DocumentKind;
     state: Uint8Array;
     objectCount: number;
+    editorTokenHash?: string;
   }): Promise<BoardSummary> {
     const id = input.id ?? createId();
     // Both rows commit together or not at all: a board never exists without its document row.
     return withTransaction(this.db, async (c) => {
-      await c.query('INSERT INTO boards (id, title, kind) VALUES ($1, $2, $3)', [
-        id,
-        input.title,
-        input.kind,
-      ]);
+      await c.query(
+        'INSERT INTO boards (id, title, kind, editor_token_hash) VALUES ($1, $2, $3, $4)',
+        [id, input.title, input.kind, input.editorTokenHash ?? null],
+      );
       await c.query(
         'INSERT INTO board_documents (board_id, format, state, object_count) VALUES ($1, $2, $3, $4)',
         [id, DOCUMENT_FORMAT, Buffer.from(input.state), input.objectCount],
@@ -225,6 +231,56 @@ export class PgBoardRepository implements BoardRepository {
   async delete(id: string): Promise<boolean> {
     // board_documents rows go with it via ON DELETE CASCADE.
     const { rowCount } = await this.db.query('DELETE FROM boards WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  async setEditorTokenHash(id: string, tokenHash: string): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      'UPDATE boards SET editor_token_hash = $2 WHERE id = $1',
+      [id, tokenHash],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  async claimEditorTokenHash(id: string, tokenHash: string): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      'UPDATE boards SET editor_token_hash = $2 WHERE id = $1 AND editor_token_hash IS NULL',
+      [id, tokenHash],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  async findBoardAccess(
+    tokenHash: string,
+  ): Promise<{ boardId: string; role: 'editor' | 'viewer' } | null> {
+    const { rows } = await this.db.query<{ board_id: string; role: 'editor' | 'viewer' }>(
+      `SELECT id AS board_id, 'editor' AS role
+         FROM boards WHERE editor_token_hash = $1
+       UNION ALL
+       SELECT board_id, role
+         FROM board_shares
+        WHERE token_hash = $1 AND revoked_at IS NULL
+       LIMIT 1`,
+      [tokenHash],
+    );
+    return rows[0] ? { boardId: rows[0].board_id, role: rows[0].role } : null;
+  }
+
+  async createViewerShare(boardId: string, tokenHash: string): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      `INSERT INTO board_shares (board_id, token_hash)
+       SELECT id, $2 FROM boards WHERE id = $1`,
+      [boardId, tokenHash],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  async revokeViewerShare(boardId: string, tokenHash: string): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      `UPDATE board_shares SET revoked_at = now()
+        WHERE board_id = $1 AND token_hash = $2 AND revoked_at IS NULL`,
+      [boardId, tokenHash],
+    );
     return (rowCount ?? 0) > 0;
   }
 }

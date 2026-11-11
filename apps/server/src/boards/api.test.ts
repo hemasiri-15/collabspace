@@ -52,14 +52,25 @@ interface Res {
   status: number;
   body: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
+const editorTokens = new Map<string, string>();
+
 async function call(method: string, path: string, body?: unknown, root = base): Promise<Res> {
+  const boardId = path.match(/^\/api\/v1\/boards\/([^/?]+)/)?.[1];
+  const token = boardId ? (editorTokens.get(decodeURIComponent(boardId)) ?? 'x'.repeat(43)) : undefined;
   const res = await fetch(`${root}${path}`, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
     body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
   });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  const responseBody = text ? JSON.parse(text) : null;
+  if (method === 'POST' && path === '/api/v1/boards' && responseBody?.board?.id && responseBody?.editorToken) {
+    editorTokens.set(responseBody.board.id, responseBody.editorToken);
+  }
+  return { status: res.status, body: responseBody };
 }
 const doc = (d: BoardDoc) => ({ format: 'yjs-v1', state: toBase64(d) });
 
