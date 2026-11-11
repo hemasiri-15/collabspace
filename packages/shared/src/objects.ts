@@ -42,6 +42,29 @@ const fillGradient = z
   .refine(isValidGradient, 'invalid gradient')
   .optional();
 
+/**
+ * Optional visual transforms, supported by the rectangle-framed types only (rectangle, ellipse,
+ * text, sticky, image). Absent means "no rotation" / "fully opaque": legacy objects never carry
+ * them and writers omit them rather than store a default.
+ *
+ * `rotation` is in degrees, clockwise on screen (y points down), about the centre of the object's
+ * (x, y, width, height) frame. Writers normalise to (-180, 180] with `normalizeRotation`; the
+ * schema accepts a full turn either way so an equivalent angle is never rejected (and the object
+ * purged). `opacity` is 0..1 and applies to the object as a whole (a group), not per stroke.
+ */
+const rotation = z.number().finite().min(-360).max(360).optional();
+const opacity = z.number().finite().min(0).max(1).optional();
+const visual = { rotation, opacity };
+
+/** Normalise an angle in degrees to the interval (-180, 180]. Equivalent angles give one result. */
+export function normalizeRotation(degrees: number): number {
+  if (!Number.isFinite(degrees)) return 0;
+  let r = degrees % 360;
+  if (r > 180) r -= 360;
+  else if (r <= -180) r += 360;
+  return r === 0 ? 0 : r; // never -0
+}
+
 const base = {
   id: z.string().min(1).max(64),
   /** Stacking order. Higher draws on top; ties are broken by id for determinism. */
@@ -53,11 +76,26 @@ const base = {
    * separate it from its slide.
    */
   slide: z.string().min(1).max(64).optional(),
+  /**
+   * Editor-level lock. A locked object can still be selected (so it can be unlocked) and can still
+   * be copied, but the editor will not move, resize, rotate, edit, align, restyle or delete it.
+   * Absent means unlocked: writers omit the field rather than store `false`. This is a convenience
+   * for the person editing, NOT an access control: a build that does not know the field ignores it,
+   * and the server does not enforce it.
+   */
+  locked: z.boolean().optional(),
+  /**
+   * Objects sharing a `groupId` are one group: clicking one selects them all, and they move, scale,
+   * copy and delete together. The group is just this shared id (no separate record), so concurrent
+   * edits to different members still merge per field. Groups do not nest. Absent means ungrouped.
+   */
+  groupId: z.string().min(1).max(64).optional(),
 };
 
 export const rectangleSchema = z.object({
   ...base,
   type: z.literal('rectangle'),
+  ...visual,
   x: coord,
   y: coord,
   width: size,
@@ -72,6 +110,7 @@ export const rectangleSchema = z.object({
 export const ellipseSchema = z.object({
   ...base,
   type: z.literal('ellipse'),
+  ...visual,
   x: coord,
   y: coord,
   width: size,
@@ -122,6 +161,7 @@ export const freehandSchema = z.object({
 export const textSchema = z.object({
   ...base,
   type: z.literal('text'),
+  ...visual,
   x: coord,
   y: coord,
   /** Cached measured size, refreshed whenever the text or font size changes. */
@@ -135,6 +175,7 @@ export const textSchema = z.object({
 export const stickySchema = z.object({
   ...base,
   type: z.literal('sticky'),
+  ...visual,
   x: coord,
   y: coord,
   width: size,
@@ -152,6 +193,7 @@ export const stickySchema = z.object({
 export const imageSchema = z.object({
   ...base,
   type: z.literal('image'),
+  ...visual,
   x: coord,
   y: coord,
   width: size,

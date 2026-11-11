@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import {
+  normalizeRotation,
   createId,
   foreignObjectBytes,
   LIMITS,
@@ -43,6 +44,19 @@ export type LimitBreach = 'objects' | 'foreign';
  * Reads go through a plain-object cache that is rebuilt incrementally from Yjs change events and
  * validated with the shared zod schema, so malformed remote data never reaches the renderer.
  */
+/**
+ * Every local write goes through `add` or `updateMany`, so this is where rotation is brought to its
+ * canonical form, (-180, 180]. Equivalent angles are then stored identically (370 and 10 are both
+ * 10), so concurrent edits and exports never disagree about them. Values that are not finite
+ * numbers are left alone for validation to reject; `undefined` (reset) is kept.
+ */
+function canonicalRotation<T extends object>(value: T): T {
+  const r = (value as { rotation?: unknown }).rotation;
+  if (typeof r !== 'number' || !Number.isFinite(r)) return value;
+  const n = normalizeRotation(r);
+  return n === r ? value : { ...value, rotation: n };
+}
+
 export class BoardDoc {
   readonly doc: Y.Doc;
   private readonly ownsDoc: boolean;
@@ -143,7 +157,12 @@ export class BoardDoc {
   add(input: NewBoardObject, options: { id?: string } = {}): BoardObject {
     const id = options.id ?? createId();
     const slide = input.slide ?? this.activeSlide ?? undefined;
-    const candidate = { ...input, ...(slide ? { slide } : {}), id, z: this.maxZ() + 1 };
+    const candidate = canonicalRotation({
+      ...input,
+      ...(slide ? { slide } : {}),
+      id,
+      z: this.maxZ() + 1,
+    });
     const parsed = parseBoardObject(candidate);
     if (!parsed) throw new Error(`Invalid ${input.type} object`);
 
@@ -170,7 +189,7 @@ export class BoardDoc {
       if (!current || !map) continue;
 
       const changes: Array<[string, unknown]> = [];
-      for (const [key, value] of Object.entries(patch)) {
+      for (const [key, value] of Object.entries(canonicalRotation(patch))) {
         if (key === 'id' || key === 'type') continue;
         if (isEqual((current as Record<string, unknown>)[key], value)) continue;
         changes.push([key, value]);

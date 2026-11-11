@@ -2,6 +2,7 @@ import type { BoardDoc } from '@collabspace/collaboration';
 import {
   createId,
   LIMITS,
+  normalizeRotation,
   type BoardObject,
   type BoardObjectPatch,
   type NewBoardObject,
@@ -20,11 +21,25 @@ import { alignEntries, distributeEntries, type AlignEdge, type DistributeAxis } 
 import { EditorSession } from './editorSession';
 import { selectionBounds } from './geometry';
 import { hitTestAt, objectsInRect } from './hitTest';
-import { handleOffset } from './overlay';
+import { handleOffset, rotateHandleScreen, HANDLE_SIZE } from './overlay';
+import { frameCentre, frameOf, isTransformable, rotationOf } from './rotation';
+import {
+  isLocked,
+  unlocked,
+  withGroupMembers,
+  groupPatches,
+  ungroupPatches,
+  remapGroups,
+} from './objectState';
+import { parseClipboardText, serializeObjects } from './clipboard';
 import { measureText } from './text';
 import {
   handlePosition,
+  anchoredFrame,
   handlesFor,
+  mustScaleUniformly,
+  resizeRotatedPatch,
+  resizeStartBounds,
   isEndpointHandle,
   moveEndpointPatch,
   resizeRect,
@@ -85,6 +100,12 @@ export interface RenderState {
 
 type Entries = Array<[string, BoardObjectPatch]>;
 
+export interface PasteResult {
+  ok: boolean;
+  count: number;
+  message?: string;
+}
+
 type Gesture =
   | {
       kind: 'move';
@@ -92,7 +113,7 @@ type Gesture =
       startWorld: Point;
       origin: BoardObject[];
       moved: boolean;
-      collapseTo: string | null;
+      collapseTo: string[] | null;
       patches: Entries;
     }
   | {
@@ -102,6 +123,14 @@ type Gesture =
       origin: BoardObject[];
       patches: Entries;
       grab: Point;
+    }
+  | {
+      kind: 'rotate';
+      origin: BoardObject;
+      centre: Point;
+      startAngle: number;
+      startRotation: number;
+      patches: Entries;
     }
   | { kind: 'marquee'; startWorld: Point; base: string[] }
   | {
@@ -235,11 +264,16 @@ export class EditorController {
       case 'resize':
         this.resizeSelection(g, { x: world.x - g.grab.x, y: world.y - g.grab.y }, !!p.shiftKey);
         break;
+      case 'rotate':
+        this.rotateSelection(g, world, !!p.shiftKey);
+        break;
       case 'marquee': {
         const rect = rectFromDrag(g.startWorld, world);
         this.marquee = rect;
-        const inside = objectsInRect(this.doc.getObjects(), rect).map((o) => o.id);
-        this.session.select([...g.base, ...inside]);
+        const all = this.doc.getObjects();
+        const inside = objectsInRect(all, rect).map((o) => o.id);
+        // Touching any member selects the whole group.
+        this.session.select(withGroupMembers(all, [...g.base, ...inside]));
         break;
       }
       case 'create':
@@ -307,6 +341,10 @@ export class EditorController {
       return;
     }
     if (hit && (hit.type === 'text' || hit.type === 'sticky')) this.startEdit(hit.id);
+    else if (hit && hit.groupId && tool === 'select') {
+      // Inside a group: a double-click reaches the member under the pointer.
+      this.session.select([hit.id]);
+    }
   }
 
   /** Cursor for the pointer position (only the select tool depends on what is underneath). */
@@ -324,6 +362,7 @@ export class EditorController {
       case 'sticky':
         return 'crosshair';
       case 'select': {
+        if (this.hitRotateHandle(p)) return 'grab';
         const handle = this.hitHandle(p);
         if (handle) return handleCursor(handle);
         const hit = hitTestAt(this.doc.getObjects(), this.toWorld(p), this.tolerance());
@@ -351,6 +390,11 @@ export class EditorController {
           return true;
         case 'd':
           this.duplicateSelection();
+          return true;
+        case 'g':
+          return (e.shiftKey ? this.ungroup() : this.group()) || true;
+        case 'l':
+          this.toggleLock();
           return true;
         default:
           return false;
@@ -414,58 +458,222 @@ export class EditorController {
     this.session.select(this.doc.getObjects().map((o) => o.id));
   }
 
+  /** Deletes the unlocked part of the selection. Locked objects stay, and stay selected. */
   deleteSelection(): void {
-    const ids = [...this.session.selectedIds];
+    const ids = unlocked(this.selectedObjects()).map((o) => o.id);
     if (!ids.length) return;
     this.doc.remove(ids);
-    this.session.clear();
+    this.session.select(this.session.selectedIds.filter((id) => !ids.includes(id)));
   }
 
   duplicateSelection(offset = 24): void {
     const ids = new Set(this.session.selectedIds);
     const source = this.doc.getObjects().filter((o) => ids.has(o.id));
     if (!source.length) return;
-    const created: string[] = [];
-    this.doc.beginGesture(); // one undo step for the whole duplicate
-    try {
-      for (const o of source) {
+    const copies = remapGroups(
+      source.map((o) => {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { id, z, ...rest } = o;
-        const copy = this.doc.add({
-          ...rest,
-          x: rest.x + offset,
-          y: rest.y + offset,
-        } as NewBoardObject);
-        created.push(copy.id);
-      }
+        return { ...rest, x: rest.x + offset, y: rest.y + offset } as NewBoardObject;
+      }),
+    );
+    this.session.select(this.addAll(copies));
+  }
+
+  /** Adds objects as one undo step and returns the new ids. The caller has checked the limits. */
+  private addAll(objects: readonly NewBoardObject[]): string[] {
+    const created: string[] = [];
+    this.doc.beginGesture();
+    try {
+      for (const o of objects) created.push(this.doc.add(o).id);
     } finally {
       this.doc.endGesture();
     }
-    this.session.select(created);
+    return created;
+  }
+
+  // ---------------------------------------------------- clipboard, lock, group
+
+  private lastCopy: { sourceIds: Set<string>; pastes: number } | null = null;
+
+  /** The text to put on the clipboard for the selection, or null when nothing can be copied. */
+  copySelection(): string | null {
+    const sel = this.selectedObjects();
+    const text = serializeObjects(sel);
+    if (text) this.lastCopy = { sourceIds: new Set(sel.map((o) => o.id)), pastes: 0 };
+    return text;
+  }
+
+  /** Copy, then delete the unlocked part of the selection. Locked objects are copied but kept. */
+  cutSelection(): string | null {
+    const text = this.copySelection();
+    if (text) this.deleteSelection();
+    return text;
+  }
+
+  /**
+   * Paste clipboard text. Our own payload becomes objects (validated again here), offset from the
+   * originals when they are still on this board; any other text becomes a text box in the middle of
+   * the view. Pasting never changes what is already on the board, and is one undo step.
+   */
+  paste(raw: string): PasteResult {
+    const parsed = parseClipboardText(raw);
+    if (parsed.kind === 'empty') return { ok: false, count: 0, message: 'Nothing to paste.' };
+    if (parsed.kind === 'invalid') return { ok: false, count: 0, message: parsed.reason };
+    const room = LIMITS.maxObjectsPerBoard - this.doc.getObjects().length;
+    const incoming = parsed.kind === 'objects' ? parsed.objects.length : 1;
+    if (incoming > room) {
+      return {
+        ok: false,
+        count: 0,
+        message: 'This board is full: no room for the pasted objects.',
+      };
+    }
+    try {
+      if (parsed.kind === 'text') {
+        const size = this.viewport.getSize();
+        const centre = screenToWorld(this.viewport.get(), {
+          x: size.width / 2,
+          y: size.height / 2,
+        });
+        const box = newTextObject(centre, parsed.text) as Extract<NewBoardObject, { type: 'text' }>;
+        const created = this.addAll([
+          { ...box, x: centre.x - box.width / 2, y: centre.y - box.height / 2 },
+        ]);
+        this.session.select(created);
+        return { ok: true, count: 1 };
+      }
+      const onThisBoard = parsed.sourceIds.some((id) => !!this.doc.getObject(id));
+      const last = this.lastCopy;
+      const again = onThisBoard && last && parsed.sourceIds.every((id) => last.sourceIds.has(id));
+      const n = onThisBoard ? (again ? ++last!.pastes : 1) : 0;
+      const offset = 24 * (onThisBoard ? Math.max(1, n) : 0);
+      const placed = remapGroups(
+        parsed.objects.map((o) => ({ ...o, x: o.x + offset, y: o.y + offset }) as NewBoardObject),
+      );
+      const created = this.addAll(placed);
+      this.session.select(created);
+      return { ok: true, count: created.length };
+    } catch (err) {
+      return {
+        ok: false,
+        count: 0,
+        message: err instanceof Error ? err.message : 'Could not paste.',
+      };
+    }
+  }
+
+  /**
+   * Place library objects (built around the origin) at the centre of the view as one undo step and
+   * select them. Several objects share a new group id so they move together. Refuses when the
+   * board has no room, like paste does.
+   */
+  insertAssets(objects: readonly NewBoardObject[]): PasteResult {
+    if (objects.length === 0) return { ok: false, count: 0, message: 'Nothing to add.' };
+    const room = LIMITS.maxObjectsPerBoard - this.doc.getObjects().length;
+    if (objects.length > room) {
+      return { ok: false, count: 0, message: 'This board is full: no room for that asset.' };
+    }
+    try {
+      const size = this.viewport.getSize();
+      const c = screenToWorld(this.viewport.get(), { x: size.width / 2, y: size.height / 2 });
+      const groupId = objects.length > 1 ? createId() : undefined;
+      const placed = objects.map(
+        (o) =>
+          ({
+            ...o,
+            x: Math.round(c.x + o.x),
+            y: Math.round(c.y + o.y),
+            ...(groupId && { groupId }),
+          }) as NewBoardObject,
+      );
+      const created = this.addAll(placed);
+      this.session.select(created);
+      return { ok: true, count: created.length };
+    } catch (err) {
+      return {
+        ok: false,
+        count: 0,
+        message: err instanceof Error ? err.message : 'Could not add that asset.',
+      };
+    }
+  }
+
+  /**
+   * Apply edits from the property panel. Locked objects are left alone (apart from their lock and
+   * group fields), so a stale or crafted patch cannot change something the person locked.
+   */
+  patch(entries: Entries): void {
+    const allowed = entries.filter(([id, change]) => {
+      const o = this.doc.getObject(id);
+      if (!o) return false;
+      return !isLocked(o) || Object.keys(change).every((k) => k === 'locked' || k === 'groupId');
+    });
+    if (allowed.length) this.doc.updateMany(allowed);
+  }
+
+  /** Lock the selection, or unlock it when everything selected is already locked. */
+  toggleLock(): boolean {
+    const sel = this.selectedObjects();
+    if (!sel.length) return false;
+    return this.setLocked(!sel.every(isLocked));
+  }
+
+  setLocked(locked: boolean): boolean {
+    const entries: Entries = this.selectedObjects()
+      .filter((o) => isLocked(o) !== locked)
+      .map((o) => [o.id, { locked: locked ? true : undefined }]);
+    if (!entries.length) return false;
+    this.doc.updateMany(entries);
+    return true;
+  }
+
+  /** Make the selected objects one group (two or more needed). Locked objects can be grouped. */
+  group(): boolean {
+    const entries = groupPatches(this.selectedObjects());
+    if (!entries.length) return false;
+    this.doc.updateMany(entries);
+    return true;
+  }
+
+  /** Dissolve the group(s) of the selection. The objects stay selected. */
+  ungroup(): boolean {
+    const entries = ungroupPatches(this.doc.getObjects(), this.selectedObjects());
+    if (!entries.length) return false;
+    this.doc.updateMany(entries);
+    return true;
   }
 
   nudge(dx: number, dy: number): void {
-    const entries: Entries = this.selectedObjects().map((o) => [o.id, translatePatch(o, dx, dy)]);
+    const entries: Entries = unlocked(this.selectedObjects()).map((o) => [
+      o.id,
+      translatePatch(o, dx, dy),
+    ]);
     this.doc.updateMany(entries);
   }
 
   /** One undo step; a no-op (returns false) when nothing would move. */
   align(edge: AlignEdge): boolean {
-    const entries = alignEntries(this.selectedObjects(), edge);
+    const sel = this.selectedObjects();
+    // The locked ones still define the edge to align to; only the unlocked ones move.
+    const movable = new Set(unlocked(sel).map((o) => o.id));
+    const entries = alignEntries(sel, edge).filter(([id]) => movable.has(id));
     if (!entries.length) return false;
     this.doc.updateMany(entries);
     return true;
   }
 
   distribute(axis: DistributeAxis): boolean {
-    const entries = distributeEntries(this.selectedObjects(), axis);
+    const sel = this.selectedObjects();
+    const movable = new Set(unlocked(sel).map((o) => o.id));
+    const entries = distributeEntries(sel, axis).filter(([id]) => movable.has(id));
     if (!entries.length) return false;
     this.doc.updateMany(entries);
     return true;
   }
 
   arrange(where: 'front' | 'back'): boolean {
-    const ids = [...this.session.selectedIds];
+    const ids = unlocked(this.selectedObjects()).map((o) => o.id);
     if (!ids.length) return false;
     if (where === 'front') this.doc.bringToFront(ids);
     else this.doc.sendToBack(ids);
@@ -476,7 +684,7 @@ export class EditorController {
 
   startEdit(id: string): void {
     const obj = this.doc.getObject(id);
-    if (!obj || (obj.type !== 'text' && obj.type !== 'sticky')) return;
+    if (!obj || (obj.type !== 'text' && obj.type !== 'sticky') || isLocked(obj)) return;
     this.cancelGesture();
     this.pending = null;
     this.editText = obj.text;
@@ -526,7 +734,16 @@ export class EditorController {
       if (text.trim() === '') this.doc.remove([obj.id]);
       else {
         const m = measureText(text, obj.fontSize);
-        this.doc.update(obj.id, { text, width: m.width, height: m.height });
+        const deg = rotationOf(obj);
+        // A rotated text box grows from its top-left corner as it appears on screen, so that
+        // corner stays put when the new size is committed.
+        const at = deg === 0 ? null : anchoredFrame(frameOf(obj)!, deg, m.width, m.height, 0, 0);
+        this.doc.update(obj.id, {
+          text,
+          width: m.width,
+          height: m.height,
+          ...(at ? { x: at.x, y: at.y } : {}),
+        });
       }
     } else if (obj.type === 'sticky') {
       this.doc.update(obj.id, { text });
@@ -594,7 +811,9 @@ export class EditorController {
     const vp = this.viewport.get();
     for (const handle of handlesFor(sel)) {
       const s = worldToScreen(vp, handlePosition(handle, bounds, single));
-      const off = isEndpointHandle(handle) ? { x: 0, y: 0 } : handleOffset(handle);
+      const off = isEndpointHandle(handle)
+        ? { x: 0, y: 0 }
+        : handleOffset(handle, single ? rotationOf(single) : 0);
       if (Math.hypot(p.x - (s.x + off.x), p.y - (s.y + off.y)) <= HANDLE_HIT_PX) {
         return { handle, world: handlePosition(handle, bounds, single) };
       }
@@ -602,7 +821,45 @@ export class EditorController {
     return null;
   }
 
+  /** The single selected object whose rotate handle is under the pointer, if any. */
+  private hitRotateHandle(p: Point): BoardObject | null {
+    if (this.session.getSnapshot().editing) return null;
+    const sel = this.selectedObjects();
+    const only = sel.length === 1 ? sel[0]! : null;
+    if (!only || isLocked(only) || !isTransformable(only)) return null;
+    const at = rotateHandleScreen(this.viewport.get(), only);
+    if (!at) return null;
+    return Math.hypot(p.x - at.x, p.y - at.y) <= HANDLE_SIZE / 2 + 5 ? only : null;
+  }
+
+  private rotateSelection(
+    g: Extract<Gesture, { kind: 'rotate' }>,
+    world: Point,
+    snap: boolean,
+  ): void {
+    const angle = Math.atan2(world.y - g.centre.y, world.x - g.centre.x);
+    let deg = g.startRotation + ((angle - g.startAngle) * 180) / Math.PI;
+    if (snap) deg = Math.round(deg / 15) * 15;
+    const next = normalizeRotation(deg);
+    // Back to exactly upright means no field at all, the same shape as a legacy object.
+    g.patches = [[g.origin.id, { rotation: next === 0 ? undefined : next }]];
+    this.setPreview([g.origin], g.patches);
+  }
+
   private downSelect(p: PointerInput, world: Point): void {
+    const turning = this.hitRotateHandle(p);
+    if (turning) {
+      const centre = frameCentre(frameOf(turning)!);
+      this.gesture = {
+        kind: 'rotate',
+        origin: turning,
+        centre,
+        startAngle: Math.atan2(world.y - centre.y, world.x - centre.x),
+        startRotation: rotationOf(turning),
+        patches: [],
+      };
+      return;
+    }
     const grabbed = this.findHandle(p);
     if (grabbed) {
       const origin = this.selectedObjects();
@@ -611,7 +868,7 @@ export class EditorController {
       this.gesture = {
         kind: 'resize',
         handle: grabbed.handle,
-        startBounds: selectionBounds(origin)!,
+        startBounds: resizeStartBounds(origin)!,
         origin,
         patches: [],
         grab,
@@ -620,20 +877,30 @@ export class EditorController {
     }
     const hit = hitTestAt(this.doc.getObjects(), world, this.tolerance());
     if (hit) {
+      const all = this.doc.getObjects();
+      const members = withGroupMembers(all, [hit.id]);
       if (p.shiftKey) {
-        this.session.toggle(hit.id);
+        // Shift adds or removes a whole group at once.
+        const on = this.session.isSelected(hit.id);
+        this.session.select(
+          on
+            ? this.session.selectedIds.filter((id) => !members.includes(id))
+            : [...this.session.selectedIds, ...members],
+        );
         return;
       }
       const wasSelected = this.session.isSelected(hit.id);
-      if (!wasSelected) this.session.select([hit.id]);
+      if (!wasSelected) this.session.select(members);
       this.gesture = {
         kind: 'move',
         startScreen: p,
         startWorld: world,
-        origin: this.selectedObjects(),
+        // Locked objects stay put even when they are part of what is being dragged.
+        origin: unlocked(this.selectedObjects()),
         moved: false,
-        // Clicking (not dragging) one member of a multi-selection narrows to it.
-        collapseTo: wasSelected && this.session.selectedIds.length > 1 ? hit.id : null,
+        // Clicking (not dragging) one member of a multi-selection narrows to it (or to its group).
+        collapseTo:
+          wasSelected && this.session.selectedIds.length > members.length ? members : null,
         patches: [],
       };
       return;
@@ -672,8 +939,15 @@ export class EditorController {
       g.patches = [[o.id, moveEndpointPatch(o, g.handle, world, shift)]];
     } else {
       const onlyText = g.origin.length === 1 && g.origin[0]!.type === 'text';
-      const next = resizeRect(g.startBounds, g.handle, world, { keepAspect: shift || onlyText });
-      g.patches = g.origin.map((o) => [o.id, scaleObjectPatch(o, g.startBounds, next)]);
+      const options = { keepAspect: shift || onlyText || mustScaleUniformly(g.origin) };
+      const only = g.origin[0]!;
+      if (g.origin.length === 1 && rotationOf(only) !== 0) {
+        // One rotated object: resize in its own axes, keeping the opposite anchor fixed.
+        g.patches = [[only.id, resizeRotatedPatch(only, g.handle, world, options)]];
+      } else {
+        const next = resizeRect(g.startBounds, g.handle, world, options);
+        g.patches = g.origin.map((o) => [o.id, scaleObjectPatch(o, g.startBounds, next)]);
+      }
     }
     this.setPreview(g.origin, g.patches);
   }
@@ -687,9 +961,10 @@ export class EditorController {
     switch (g.kind) {
       case 'move':
         if (g.moved) this.doc.updateMany(g.patches);
-        else if (g.collapseTo) this.session.select([g.collapseTo]);
+        else if (g.collapseTo) this.session.select(g.collapseTo);
         break;
       case 'resize':
+      case 'rotate':
         if (g.patches.length) this.doc.updateMany(g.patches);
         break;
       case 'marquee':

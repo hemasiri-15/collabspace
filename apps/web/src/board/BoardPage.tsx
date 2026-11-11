@@ -39,6 +39,7 @@ import { useCanvas } from '../canvas/useCanvas';
 import { ViewportStore } from '../canvas/viewportStore';
 import { useBoardShortcuts } from '../hooks/useBoardShortcuts';
 import { useEditorKeys } from '../hooks/useEditorKeys';
+import { useClipboard } from '../hooks/useClipboard';
 import { useCanRedo, useCanUndo, useDocVersion } from '../hooks/useHistory';
 import { shortcutsToggled, toolSelected } from '../state/uiSlice';
 import { useAppDispatch, useAppSelector } from '../state/store';
@@ -48,6 +49,7 @@ import { downloadBlob, downloadText } from './download';
 import { exportBoardPng } from './pngExport';
 import { exportDeckPdf, exportPagePng } from './pageExport';
 import { LayersPanel } from '../components/LayersPanel';
+import { AssetLibrary } from '../components/AssetLibrary';
 import { exportBoardJson, exportBoardSvg, slugify } from './exporters';
 
 /** Floating UI footprint: tool rail on the left, or toolbars along the bottom on small screens. */
@@ -119,6 +121,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
   const [title, setTitle] = useState(board.title);
   const [notice, setNotice] = useState<string | null>(null);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [assetsOpen, setAssetsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   // A deck edits one slide at a time: scope the document to the first before anything reads it.
   const [activeSlide, setActiveSlide] = useState<string | null>(() => {
@@ -200,6 +203,7 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
   }, [store, doc, isDeck]);
   useBoardShortcuts(store, fit);
   useEditorKeys(controller);
+  useClipboard(controller, setNotice);
 
   const version = useDocVersion(doc);
   const session = useEditorSession(controller.session);
@@ -466,7 +470,23 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
         <button
           type="button"
           className="icon-btn"
-          onClick={() => setLayersOpen((o) => !o)}
+          onClick={() => {
+            setAssetsOpen((o) => !o);
+            setLayersOpen(false);
+          }}
+          aria-label="Assets"
+          aria-pressed={assetsOpen}
+          title="Assets"
+        >
+          {icons.assets}
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            setLayersOpen((o) => !o);
+            setAssetsOpen(false);
+          }}
           aria-label="Layers"
           aria-pressed={layersOpen}
           title="Layers"
@@ -550,6 +570,17 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
         {layersOpen && (
           <LayersPanel doc={doc} controller={controller} onClose={() => setLayersOpen(false)} />
         )}
+        {assetsOpen && (
+          <AssetLibrary
+            onInsert={(objects) => {
+              const res = controller.insertAssets(objects);
+              return res.ok
+                ? { ok: true }
+                : { ok: false, message: res.message ?? 'Could not add that asset.' };
+            }}
+            onClose={() => setAssetsOpen(false)}
+          />
+        )}
         {isDeck && page && (
           <SlideStrip
             doc={doc}
@@ -574,7 +605,12 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
         {!session.editing && (
           <Inspector
             objects={selected}
-            onPatch={(entries) => doc.updateMany(entries)}
+            onPatch={(entries) => controller.patch(entries)}
+            onLock={() => controller.toggleLock()}
+            onGroup={() => controller.group()}
+            onUngroup={() => controller.ungroup()}
+            onSliderStart={() => doc.beginGesture()}
+            onSliderEnd={() => doc.endGesture()}
             onArrange={(where) => controller.arrange(where)}
             onDuplicate={() => controller.duplicateSelection()}
             onDelete={() => controller.deleteSelection()}

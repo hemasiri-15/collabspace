@@ -86,6 +86,11 @@ export const icons = {
       <path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9.5h.01" />
     </Icon>
   ),
+  assets: (
+    <Icon>
+      <path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z" />
+    </Icon>
+  ),
   frames: (
     <Icon>
       <rect x="3" y="4" width="8" height="7" rx="1.5" />
@@ -152,6 +157,31 @@ export const icons = {
   trash: (
     <Icon>
       <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </Icon>
+  ),
+  lock: (
+    <Icon>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </Icon>
+  ),
+  unlock: (
+    <Icon>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 7.5-2" />
+    </Icon>
+  ),
+  group: (
+    <Icon>
+      <rect x="4" y="4" width="9" height="9" rx="1.5" />
+      <rect x="11" y="11" width="9" height="9" rx="1.5" />
+      <path d="M4 17v3h3M17 4h3v3" />
+    </Icon>
+  ),
+  ungroup: (
+    <Icon>
+      <rect x="3" y="3" width="8" height="8" rx="1.5" />
+      <rect x="13" y="13" width="8" height="8" rx="1.5" />
     </Icon>
   ),
   duplicate: (

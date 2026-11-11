@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   CATEGORY_IDS,
   CATEGORY_LABELS,
@@ -18,6 +18,7 @@ import { EDITOR_LIST } from '../editors/registry';
 import { blankProjectRequest, projectRequestFromTemplate } from '../templates/instantiate';
 import { TEMPLATES } from '../templates/registry';
 import { searchTemplates } from '../templates/search';
+import { formatRelative } from '../board/formatTime';
 import { BoardCard } from './BoardCard';
 import { BrandMark } from './BrandMark';
 import { CopilotDialog } from './CopilotDialog';
@@ -187,6 +188,9 @@ export function Dashboard() {
   };
 
   const searching = query.length > 0;
+  // The most recently edited saved project, from the same list as Recent projects: no invented data.
+  const resume =
+    state.status === 'ready' && !searching && state.items.length > 0 ? state.items[0]! : null;
 
   return (
     <div className={`dashboard dash-shell${sideCollapsed ? ' side-collapsed' : ''}`} id="top">
@@ -331,9 +335,19 @@ export function Dashboard() {
                 project from a description instead, use Create with AI: you always see a preview
                 first.
               </p>
-              <button type="button" className="btn" onClick={() => setCopilotOpen(true)}>
-                {icons.sparkle} Create with AI
-              </button>
+              <div className="hero-actions">
+                <button type="button" className="btn" onClick={() => setCopilotOpen(true)}>
+                  {icons.sparkle} Create with AI
+                </button>
+                {resume && (
+                  <Link to={`/board/${resume.id}`} className="btn btn-primary hero-resume">
+                    Continue “{resume.title}”
+                    <span className="hero-resume-when">
+                      edited {formatRelative(resume.updatedAt) || 'recently'}
+                    </span>
+                  </Link>
+                )}
+              </div>
             </div>
           </section>
 

@@ -4,6 +4,8 @@ import { canvasGradient } from './gradientPaint';
 import { getImage } from './imageCache';
 import { drawProjectCard } from './projectCard';
 import { resolveColor, type CanvasPalette } from './palette';
+import { acquireLayer, discardLayer } from './opacityLayer';
+import { frameCentre, frameOf, opacityOf, rotationOf, sinCos } from './rotation';
 import { fontString, LINE_HEIGHT, measureLine, wrapLines } from './text';
 import { visibleWorldRect, type Size, type Viewport } from './viewport';
 
@@ -31,6 +33,12 @@ export interface RenderStats {
   drawn: number;
   culled: number;
   frameMs: number;
+  /**
+   * Translucent objects that could not be drawn because the offscreen layer for their group
+   * opacity was unavailable. They are skipped, never drawn with a different (wrong) opacity.
+   * Anything that must be faithful (image and PDF export) treats a non-zero count as a failure.
+   */
+  groupFailures: number;
 }
 
 const GRID_BASE = 24;
@@ -71,14 +79,15 @@ export function renderScene(ctx: CanvasRenderingContext2D, input: RenderInput): 
   const view = visibleWorldRect(viewport, size);
   let drawn = 0;
   let culled = 0;
+  let groupFailures = 0;
   const { overrides, hiddenIds, extra } = input;
   const paint = (obj: BoardObject) => {
     if (!rectsIntersect(objectBounds(obj), view)) {
       culled++;
       return;
     }
-    drawObject(ctx, obj, viewport.zoom, dpr, ink);
-    drawn++;
+    if (drawTransformed(ctx, obj, viewport, size, dpr, ink)) drawn++;
+    else groupFailures++;
   };
   for (const stored of objects) {
     if (hiddenIds?.has(stored.id)) continue;
@@ -102,7 +111,8 @@ export function renderScene(ctx: CanvasRenderingContext2D, input: RenderInput): 
   }
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  return { drawn, culled, frameMs: performance.now() - start };
+  if (groupFailures > 0) reportGroupFailure(groupFailures);
+  return { drawn, culled, frameMs: performance.now() - start, groupFailures };
 }
 
 function drawGrid(
@@ -132,6 +142,162 @@ function drawGrid(
       }
     }
     ctx.fill();
+  }
+}
+
+/**
+ * Draw one object with its optional rotation and opacity. An object with neither takes the plain
+ * `drawObject` path, with exactly the canvas calls it always made.
+ *
+ * - Rotation: the object is drawn in its own coordinates under a transform that turns the world
+ *   about the centre of its frame (translate, rotate, translate back), inside save/restore.
+ * - Opacity 0: nothing is drawn (the object is still in the document and still selectable).
+ * - Opacity below 1: objects that paint once (text, image, a shape with only a fill or only a
+ *   stroke) use `globalAlpha`, which is already a group result. Objects whose operations overlap
+ *   (a shape with fill AND stroke, a sticky note) are drawn into the shared offscreen layer and
+ *   composited once, so the overlap does not show.
+ */
+function drawTransformed(
+  ctx: CanvasRenderingContext2D,
+  obj: BoardObject,
+  viewport: Viewport,
+  size: Size,
+  dpr: number,
+  ink: string,
+): boolean {
+  const deg = rotationOf(obj);
+  const alpha = opacityOf(obj);
+  if (deg === 0 && alpha === 1) {
+    drawObject(ctx, obj, viewport.zoom, dpr, ink);
+    return true;
+  }
+  if (alpha <= 0) return true;
+
+  if (alpha < 1 && needsGroupLayer(obj)) {
+    // Group opacity needs the offscreen layer. If it cannot be had, the object is NOT drawn with
+    // per-operation alpha (that shows a darker overlap and would differ from the SVG export):
+    // the failure is reported to the caller instead.
+    return drawGrouped(ctx, obj, deg, alpha, viewport, size, dpr, ink);
+  }
+  ctx.save();
+  if (deg !== 0) turnAboutCentre(ctx, obj, deg);
+  if (alpha < 1) ctx.globalAlpha *= alpha;
+  drawObject(ctx, obj, viewport.zoom, dpr, ink);
+  ctx.restore();
+  return true;
+}
+
+let reportedGroupFailure = false;
+function reportGroupFailure(count: number): void {
+  if (reportedGroupFailure) return;
+  reportedGroupFailure = true;
+  console.error(
+    `CollabSpace: ${count} translucent object(s) were not drawn because the offscreen canvas for group opacity is unavailable.`,
+  );
+}
+
+/** Compose the object's own rotation onto the current transform (about the centre of its frame). */
+function turnAboutCentre(ctx: CanvasRenderingContext2D, obj: BoardObject, deg: number): void {
+  const c = frameCentre(frameOf(obj)!);
+  const { sin, cos } = sinCos(deg);
+  ctx.translate(c.x, c.y);
+  ctx.transform(cos, sin, -sin, cos, 0, 0);
+  ctx.translate(-c.x, -c.y);
+}
+
+const isHollowFill = (fill: string) => fill === '' || fill === 'transparent' || fill === 'none';
+
+/** Does drawing this object put more than one overlapping operation on the canvas? */
+function needsGroupLayer(obj: BoardObject): boolean {
+  switch (obj.type) {
+    case 'rectangle':
+    case 'ellipse':
+      return (
+        (!isHollowFill(obj.fill) || !!obj.fillGradient) &&
+        obj.strokeWidth > 0 &&
+        obj.stroke !== 'transparent'
+      );
+    case 'sticky':
+      return true; // shadow + paper + text
+    default:
+      return false;
+  }
+}
+
+/** Extra device pixels around an object for what it paints beyond its bounds (shadow, smoothing). */
+function layerPadding(obj: BoardObject, zoom: number, dpr: number): number {
+  const shadow = obj.type === 'sticky' && zoom >= 0.25 ? (14 * 2 + 5) * zoom * dpr : 0;
+  return Math.ceil(shadow + 2);
+}
+
+/**
+ * Draw `obj` into the shared layer and composite it onto `ctx` at `alpha`. Returns false when no
+ * layer could be made. The layer covers only the object's device-space box (clamped to the canvas),
+ * so a large page costs no more than the object itself.
+ */
+function drawGrouped(
+  ctx: CanvasRenderingContext2D,
+  obj: BoardObject,
+  deg: number,
+  alpha: number,
+  viewport: Viewport,
+  size: Size,
+  dpr: number,
+  ink: string,
+): boolean {
+  const s = viewport.zoom * dpr;
+  const b = objectBounds(obj);
+  const pad = layerPadding(obj, viewport.zoom, dpr);
+  const x0 = Math.max(0, Math.floor((b.x - viewport.x) * s - pad));
+  const y0 = Math.max(0, Math.floor((b.y - viewport.y) * s - pad));
+  const x1 = Math.min(
+    Math.ceil(size.width * dpr),
+    Math.ceil((b.x + b.width - viewport.x) * s + pad),
+  );
+  const y1 = Math.min(
+    Math.ceil(size.height * dpr),
+    Math.ceil((b.y + b.height - viewport.y) * s + pad),
+  );
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w <= 0 || h <= 0) return true; // wholly off the canvas: nothing to show
+
+  let layer;
+  try {
+    layer = acquireLayer(w, h);
+  } catch {
+    layer = null;
+  }
+  if (!layer) return false;
+  const lc = layer.ctx;
+  try {
+    lc.save();
+    try {
+      // Confine everything to the area in use (clip in device space, before any transform is set).
+      lc.beginPath();
+      lc.rect(0, 0, w, h);
+      lc.clip();
+      // The same world transform as the visible canvas, shifted so the layer's origin is (x0, y0).
+      lc.setTransform(s, 0, 0, s, -viewport.x * s - x0, -viewport.y * s - y0);
+      if (deg !== 0) turnAboutCentre(lc, obj, deg);
+      drawObject(lc, obj, viewport.zoom, dpr, ink);
+    } finally {
+      lc.restore();
+    }
+    // Composite once, at device resolution and on whole pixels, so nothing is resampled.
+    ctx.save();
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha *= alpha;
+      ctx.drawImage(layer.canvas, 0, 0, w, h, x0, y0, w, h);
+    } finally {
+      ctx.restore();
+    }
+    return true;
+  } catch {
+    // The layer may be in an unknown state (lost context, out of memory): start afresh next time.
+    discardLayer();
+    return false;
   }
 }
 

@@ -880,3 +880,44 @@ describe('a database that is one migration behind (stopped at 0004)', () => {
     expect(saved.body.board).toMatchObject({ kind: 'design', objectCount: 2, revision: 1 });
   });
 });
+
+describe('rotation and opacity over the REST API', () => {
+  it('stores, returns and re-saves rotation and opacity, and legacy objects stay legacy', async () => {
+    const d = buildDoc();
+    const legacyId = d.getObjects()[0]!.id;
+    const styled = d.add({
+      type: 'rectangle',
+      x: 0,
+      y: 0,
+      width: 80,
+      height: 40,
+      fill: '#fff',
+      stroke: '#000',
+      strokeWidth: 1,
+      rotation: -135.5,
+      opacity: 0.3,
+    });
+    const created = await call('POST', '/api/v1/boards', { title: 'Rotated', document: doc(d) });
+    expect(created.status).toBe(201);
+    const id = created.body.board.id;
+    const loaded = await call('GET', `/api/v1/boards/${id}`);
+    const restored = new BoardDoc();
+    restored.applyUpdate(new Uint8Array(Buffer.from(loaded.body.document.state, 'base64')));
+    expect(restored.invalidIds.size).toBe(0);
+    expect(restored.getObject(styled.id)).toMatchObject({ rotation: -135.5, opacity: 0.3 });
+    const legacy = restored.doc.getMap<Y.Map<unknown>>('objects').get(legacyId)!.toJSON();
+    expect('rotation' in legacy).toBe(false);
+    expect('opacity' in legacy).toBe(false);
+
+    restored.update(styled.id, { rotation: 90 });
+    const saved = await call('PUT', `/api/v1/boards/${id}/document`, {
+      baseRevision: 0,
+      document: doc(restored),
+    });
+    expect(saved.status).toBe(200);
+    const again = await call('GET', `/api/v1/boards/${id}`);
+    const final = new BoardDoc();
+    final.applyUpdate(new Uint8Array(Buffer.from(again.body.document.state, 'base64')));
+    expect(final.getObject(styled.id)).toMatchObject({ rotation: 90, opacity: 0.3 });
+  });
+});

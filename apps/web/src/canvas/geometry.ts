@@ -1,4 +1,5 @@
 import type { BoardObject } from '@collabspace/shared';
+import { frameOf, rotatedBounds, rotationOf } from './rotation';
 import type { Rect } from './viewport';
 
 const boundsCache = new WeakMap<BoardObject, Rect>();
@@ -17,6 +18,16 @@ export function objectBounds(obj: BoardObject): Rect {
 }
 
 function computeBounds(obj: BoardObject): Rect {
+  // A rotated object: the box around its rotated frame, plus half the stroke (round joins make the
+  // outline a disc-sum of the frame, so the inflation is exact). Everything else takes the
+  // original path below, untouched.
+  const deg = rotationOf(obj);
+  if (deg !== 0) {
+    const turned = rotatedBounds(frameOf(obj)!, deg);
+    return obj.type === 'rectangle' || obj.type === 'ellipse'
+      ? inflate(turned, obj.strokeWidth / 2)
+      : turned;
+  }
   switch (obj.type) {
     case 'rectangle':
     case 'ellipse':
@@ -71,8 +82,12 @@ function computeBounds(obj: BoardObject): Rect {
 /**
  * Bounds of the object's own geometry, WITHOUT stroke inflation. This is what selection boxes,
  * resize handles and marquee selection operate on, so transforms map exactly onto object fields.
+ * For a rotated object this is the axis-aligned box around the rotated frame (its visual extent);
+ * the frame itself, which the fields describe, is `frameOf` in rotation.ts.
  */
 export function geometryBounds(obj: BoardObject): Rect {
+  const deg = rotationOf(obj);
+  if (deg !== 0) return rotatedBounds(frameOf(obj)!, deg); // the visual extent of a rotated object
   switch (obj.type) {
     case 'rectangle':
     case 'ellipse':

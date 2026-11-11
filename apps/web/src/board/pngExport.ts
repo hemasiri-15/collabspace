@@ -63,13 +63,17 @@ export async function exportBoardPng(
     ink: options.ink,
     accent: options.ink,
   };
-  renderScene(ctx, {
+  const stats = renderScene(ctx, {
     size: { width: plan.width, height: plan.height },
     dpr: plan.scale,
     viewport: { x: plan.x, y: plan.y, zoom: 1 },
     objects,
     palette,
   });
+  if (stats.groupFailures > 0)
+    throw new ExportError(
+      'Some translucent objects could not be drawn, so the image was not created. Try a smaller scale or reload the page.',
+    );
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new ExportError('The image could not be created.');
   return { blob, plan };

@@ -3,6 +3,7 @@ import type { BoardObject } from '@collabspace/shared';
 import type { EditorController } from '../canvas/editorController';
 import { useEditorSession } from '../canvas/editorSession';
 import { resolveColor } from '../canvas/palette';
+import { rotationOf } from '../canvas/rotation';
 import { LINE_HEIGHT, measureText, FONT_FAMILY } from '../canvas/text';
 import { useViewport, type ViewportStore } from '../canvas/viewportStore';
 import { LIMITS } from '@collabspace/shared';
@@ -52,6 +53,7 @@ function EditorBox({ controller, obj, zoom, x, y, ink, isNew }: BoxProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const fontPx = obj.fontSize * zoom;
   const isSticky = obj.type === 'sticky';
+  const rotation = rotationOf(obj);
 
   // Text boxes grow with their content; sticky notes keep their size.
   const fit = () => {
@@ -92,6 +94,15 @@ function EditorBox({ controller, obj, zoom, x, y, ink, isNew }: BoxProps) {
               height: obj.height * zoom,
               background: obj.color,
               borderRadius: 6 * zoom,
+            }
+          : {}),
+        // A rotated object is edited rotated about ITS centre (the textarea's top-left sits on the
+        // frame's top-left), so the text stays where it is drawn. The browser keeps caret,
+        // selection and keyboard behaviour inside a transformed element.
+        ...(rotation !== 0
+          ? {
+              transform: `rotate(${rotation}deg)`,
+              transformOrigin: `${(obj.width * zoom) / 2}px ${(obj.height * zoom) / 2}px`,
             }
           : {}),
         padding: pad,

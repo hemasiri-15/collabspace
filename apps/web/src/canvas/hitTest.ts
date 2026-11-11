@@ -1,5 +1,6 @@
 import type { BoardObject } from '@collabspace/shared';
 import { geometryBounds, inflate, rectsIntersect } from './geometry';
+import { frameOf, toLocalPoint } from './rotation';
 import type { Point, Rect } from './viewport';
 
 /** Distance from point p to the segment a-b. */
@@ -25,6 +26,9 @@ export function rectContains(outer: Rect, inner: Rect): boolean {
   );
 }
 
+/** The object's own frame (what its x/y/width/height describe), not its rotated bounding box. */
+const frameBox = (obj: BoardObject): Rect => frameOf(obj) ?? geometryBounds(obj);
+
 const isHollow = (fill: string) => fill === 'transparent' || fill === 'none' || fill === '';
 
 function distanceToRectBorder(p: Point, r: Rect): number {
@@ -40,16 +44,19 @@ function distanceToRectBorder(p: Point, r: Rect): number {
  * screen-pixel slop by the zoom). Hollow shapes only respond near their outline, so objects drawn
  * inside a transparent frame stay reachable.
  */
-export function hitTestObject(obj: BoardObject, p: Point, tolerance: number): boolean {
+export function hitTestObject(obj: BoardObject, world: Point, tolerance: number): boolean {
+  // A rotated object is tested in its own unrotated frame (inverse rotation about its centre), so
+  // the empty corners of its bounding box never select it. Unrotated objects get `world` back as is.
+  const p = toLocalPoint(obj, world);
   switch (obj.type) {
     case 'text':
     case 'sticky':
     case 'image':
     case 'projectRef':
-      return pointInRect(p, inflate(geometryBounds(obj), tolerance));
+      return pointInRect(p, inflate(frameBox(obj), tolerance));
 
     case 'rectangle': {
-      const r = geometryBounds(obj);
+      const r = frameBox(obj);
       if (!isHollow(obj.fill)) return pointInRect(p, inflate(r, tolerance + obj.strokeWidth / 2));
       return (
         pointInRect(p, inflate(r, tolerance + obj.strokeWidth / 2)) &&

@@ -7,6 +7,7 @@ import {
   type PageSpec,
 } from '@collabspace/shared';
 import { objectBounds, unionBounds } from '../canvas/geometry';
+import { frameCentre, frameOf, opacityOf, rotationOf } from '../canvas/rotation';
 import { resolveColor } from '../canvas/palette';
 import { FONT_FAMILY, LINE_HEIGHT, measureLine, wrapLines } from '../canvas/text';
 
@@ -198,7 +199,28 @@ function textElement(
   return `<text font-family="${escapeXml(FONT_FAMILY)}" font-size="${num(fontSize)}" font-weight="500" fill="${escapeXml(color)}" xml:space="preserve">${tspans}</text>`;
 }
 
+/** More precision than `num` for angles and opacity, which are not coordinates. */
+const num4 = (n: number): string => (Number.isFinite(n) ? String(Math.round(n * 1e4) / 1e4) : '0');
+
+/**
+ * One object, with its optional rotation and opacity. Both go on a wrapping group, so the opacity
+ * applies to the object as a whole (a group, as in the canvas renderer's offscreen layer) and the
+ * rotation turns everything it contains, gradients and clips included, about the centre of the
+ * object's frame: `rotate(deg cx cy)` is the same map as the renderer's translate, rotate,
+ * translate back. An object with neither is returned exactly as before.
+ */
 function svgObject(o: BoardObject, ink: string): string {
+  const inner = svgObjectPlain(o, ink);
+  const deg = rotationOf(o);
+  const alpha = opacityOf(o);
+  if (deg === 0 && alpha === 1) return inner;
+  const c = frameCentre(frameOf(o)!);
+  const transform = deg !== 0 ? ` transform="rotate(${num4(deg)} ${num4(c.x)} ${num4(c.y)})"` : '';
+  const opacity = alpha < 1 ? ` opacity="${num4(alpha)}"` : '';
+  return `<g${transform}${opacity}>${inner}</g>`;
+}
+
+function svgObjectPlain(o: BoardObject, ink: string): string {
   const id = `data-id="${escapeXml(o.id)}"`;
   switch (o.type) {
     case 'rectangle': {

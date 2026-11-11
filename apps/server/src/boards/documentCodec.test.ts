@@ -312,3 +312,31 @@ describe(
     });
   },
 );
+
+describe('document codec with rotation and opacity', () => {
+  it('round-trips them on every rotatable type, with none of the new fields on legacy objects', () => {
+    const source = buildDoc();
+    const legacy = source.getObjects().map((o) => o.id);
+    const r = source.add({
+      type: 'ellipse',
+      x: 0,
+      y: 0,
+      width: 20,
+      height: 10,
+      fill: '#fff',
+      stroke: '#000',
+      strokeWidth: 1,
+      rotation: 179.9,
+      opacity: 0.01,
+    });
+    const decoded = decodeDocument(payload(toBase64(source)));
+    const restored = new BoardDoc();
+    restored.applyUpdate(decoded.state);
+    expect(restored.invalidIds.size).toBe(0);
+    expect(restored.getObject(r.id)).toMatchObject({ rotation: 179.9, opacity: 0.01 });
+    for (const id of legacy) {
+      expect(restored.getObject(id)).toEqual(source.getObject(id));
+      expect(restored.getObject(id)).not.toHaveProperty('rotation');
+    }
+  });
+});

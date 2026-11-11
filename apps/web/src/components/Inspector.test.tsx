@@ -234,3 +234,110 @@ describe('Inspector collapse', () => {
     spy.mockRestore();
   });
 });
+
+describe('Inspector: rotation, opacity and lock', () => {
+  beforeEach(() => {
+    try {
+      localStorage.clear(); // an earlier test may have left the panel collapsed
+    } catch {
+      /* storage unavailable */
+    }
+  });
+
+  const box = (extra: Record<string, unknown> = {}) =>
+    ({
+      id: 'a',
+      z: 1,
+      type: 'rectangle',
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 20,
+      fill: '#fff',
+      stroke: '#000',
+      strokeWidth: 1,
+      ...extra,
+    }) as never;
+  const props = () => ({
+    onPatch: vi.fn(),
+    onArrange: vi.fn(),
+    onDuplicate: vi.fn(),
+    onDelete: vi.fn(),
+    onLock: vi.fn(),
+  });
+
+  it('shows the current rotation and opacity and commits normalised values', async () => {
+    const p = props();
+    render(<Inspector objects={[box({ rotation: 30, opacity: 0.4 })]} {...p} />);
+    const rot = screen.getByRole('textbox', { name: 'Rotation in degrees' });
+    const op = screen.getByRole('textbox', { name: 'Opacity in percent' });
+    expect(rot).toHaveValue('30');
+    expect(op).toHaveValue('40');
+    await userEvent.clear(rot);
+    await userEvent.type(rot, '370{Enter}');
+    expect(p.onPatch).toHaveBeenCalledWith([['a', { rotation: 10 }]]);
+    await userEvent.clear(op);
+    await userEvent.type(op, '100{Enter}');
+    expect(p.onPatch).toHaveBeenCalledWith([['a', { opacity: undefined }]]);
+  });
+
+  it('is not shown for objects that cannot rotate', () => {
+    render(
+      <Inspector
+        objects={[
+          {
+            id: 'l',
+            z: 1,
+            type: 'line',
+            x: 0,
+            y: 0,
+            dx: 4,
+            dy: 4,
+            stroke: '#000',
+            strokeWidth: 1,
+          } as never,
+        ]}
+        {...props()}
+      />,
+    );
+    expect(screen.queryByRole('textbox', { name: 'Rotation in degrees' })).toBeNull();
+  });
+
+  it('a locked selection says so, disables the editing controls, and offers Unlock', async () => {
+    const p = props();
+    render(<Inspector objects={[box({ locked: true })]} {...p} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/locked/i);
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    const unlock = screen.getByRole('button', { name: 'Unlock' });
+    await userEvent.click(unlock);
+    expect(p.onLock).toHaveBeenCalled();
+  });
+
+  it('offers Group only for several objects and Ungroup only when grouped', () => {
+    const onGroup = vi.fn();
+    const onUngroup = vi.fn();
+    const { rerender } = render(
+      <Inspector objects={[box()]} {...props()} onGroup={onGroup} onUngroup={onUngroup} />,
+    );
+    expect(screen.queryByRole('button', { name: 'Group' })).toBeNull();
+    rerender(
+      <Inspector
+        objects={[box(), box({ id: 'b' })]}
+        {...props()}
+        onGroup={onGroup}
+        onUngroup={onUngroup}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Group' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ungroup' })).toBeNull();
+    rerender(
+      <Inspector
+        objects={[box({ groupId: 'g' }), box({ id: 'b', groupId: 'g' })]}
+        {...props()}
+        onGroup={onGroup}
+        onUngroup={onUngroup}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Ungroup' })).toBeInTheDocument();
+  });
+});

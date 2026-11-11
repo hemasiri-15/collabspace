@@ -43,13 +43,17 @@ export function drawPage(
     ink,
     accent: ink,
   };
-  renderScene(ctx, {
+  const stats = renderScene(ctx, {
     size: { width: page.width, height: page.height },
     dpr: plan.scale,
     viewport: { x: 0, y: 0, zoom: 1 },
     objects,
     palette,
   });
+  if (stats.groupFailures > 0)
+    throw new ExportError(
+      'Some translucent objects could not be drawn, so the image was not created. Try a smaller scale or reload the page.',
+    );
   return plan;
 }
 

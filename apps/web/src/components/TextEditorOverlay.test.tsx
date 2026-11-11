@@ -127,3 +127,47 @@ describe('TextEditorOverlay', () => {
     expect(doc.getObjects()[0]).toMatchObject({ type: 'text', text: 'Hello', x: 100, y: 50 });
   });
 });
+
+describe('TextEditorOverlay with rotation', () => {
+  const sticky = (extra: Record<string, unknown> = {}) =>
+    doc.add({
+      type: 'sticky',
+      x: 50,
+      y: 40,
+      width: 170,
+      height: 130,
+      text: 'old',
+      fontSize: 17,
+      color: '#fde68a',
+      ...extra,
+    } as never);
+
+  it('rotates the editing box about the object centre, in screen pixels', () => {
+    const s = sticky({ rotation: 30 });
+    mount();
+    act(() => controller.startEdit(s.id));
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(box.style.transform).toBe('rotate(30deg)');
+    expect(box.style.transformOrigin).toBe('170px 130px'); // half of 340 x 260 (zoom 2)
+    expect(box.style.left).toBe('100px'); // the unrotated frame's own top-left
+  });
+
+  it('adds no transform for unrotated objects', () => {
+    const s = sticky();
+    mount();
+    act(() => controller.startEdit(s.id));
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(box.style.transform).toBe('');
+  });
+
+  it('keeps typing, focus and commit-on-blur working while rotated', () => {
+    const s = sticky({ rotation: -75 });
+    mount();
+    act(() => controller.startEdit(s.id));
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(box).toHaveFocus();
+    fireEvent.change(box, { target: { value: 'new text' } });
+    fireEvent.blur(box);
+    expect(doc.getObject(s.id)).toMatchObject({ text: 'new text', rotation: -75 });
+  });
+});

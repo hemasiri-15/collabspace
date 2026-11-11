@@ -3,6 +3,7 @@ import type { BoardObject } from '@collabspace/shared';
 import type { EditorController } from '../canvas/editorController';
 import { useEditorSession } from '../canvas/editorSession';
 import { useDocVersion } from '../hooks/useHistory';
+import { icons } from './icons';
 
 const TYPE_LABEL: Record<BoardObject['type'], string> = {
   rectangle: 'Rectangle',
@@ -55,7 +56,7 @@ export function LayersPanel({
       ) : (
         <ul className="layers-list">
           {layers.map((o) => (
-            <li key={o.id}>
+            <li key={o.id} className="layer-row">
               <button
                 type="button"
                 className="layer"
@@ -70,8 +71,21 @@ export function LayersPanel({
                   )
                 }
               >
-                <span className="layer-type">{TYPE_LABEL[o.type]}</span>
+                <span className="layer-type">
+                  {TYPE_LABEL[o.type]}
+                  {o.groupId && <span className="layer-group">· grouped</span>}
+                </span>
                 <span className="layer-name">{layerLabel(o)}</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn layer-lock"
+                aria-pressed={o.locked === true}
+                aria-label={o.locked ? 'Unlock layer' : 'Lock layer'}
+                title={o.locked ? 'Unlock' : 'Lock'}
+                onClick={() => controller.patch([[o.id, { locked: o.locked ? undefined : true }]])}
+              >
+                {o.locked ? icons.lock : icons.unlock}
               </button>
             </li>
           ))}

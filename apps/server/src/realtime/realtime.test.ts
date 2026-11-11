@@ -469,6 +469,42 @@ describe('untrusted input', () => {
     expect(victim.doc.invalidIds.has('evil-object')).toBe(false);
   });
 
+  it('syncs rotation and opacity live, merges them with a concurrent move, and purges out-of-range values', async () => {
+    const s = await server();
+    const board = await newBoard(s);
+    const a = peer(s.url, board.id);
+    const b = peer(s.url, board.id);
+    a.collab.start();
+    b.collab.start();
+    await Promise.all([connected(a), connected(b)]);
+    const shared = a.doc.add(rect(0));
+    await vi.waitFor(() => expect(b.doc.has(shared.id)).toBe(true));
+
+    a.doc.update(shared.id, { x: 222 });
+    b.doc.update(shared.id, { rotation: 45, opacity: 0.5 });
+    await vi.waitFor(() => {
+      expect(a.doc.getObject(shared.id)).toMatchObject({ x: 222, rotation: 45, opacity: 0.5 });
+      expect(b.doc.getObject(shared.id)).toEqual(a.doc.getObject(shared.id));
+    });
+    expect(s.manager.getLive(board.id)!.doc.getObject(shared.id)).toMatchObject({
+      rotation: 45,
+      opacity: 0.5,
+    });
+
+    // A hostile or faulty client writes an impossible opacity: only that object is dropped.
+    const attacker = rawSocket(s.url);
+    await waitConnect(attacker);
+    await call(attacker, EVT.join, { boardId: board.id, stateVector: emptySv() });
+    const evil = new Y.Doc();
+    const m = new Y.Map<unknown>();
+    for (const [k, v] of Object.entries({ ...rect(1), opacity: 7, rotation: 9999 })) m.set(k, v);
+    evil.getMap<Y.Map<unknown>>('objects').set('bad-opacity', m);
+    await call(attacker, EVT.update, { update: Y.encodeStateAsUpdate(evil) });
+    await vi.waitFor(() => expect(s.manager.getLive(board.id)!.doc.has('bad-opacity')).toBe(false));
+    expect(a.doc.has(shared.id)).toBe(true);
+    expect(a.doc.has('bad-opacity')).toBe(false);
+  });
+
   it('keeps objects of a type it does not know, and unknown fields on known types', async () => {
     const s = await server();
     const board = await newBoard(s);

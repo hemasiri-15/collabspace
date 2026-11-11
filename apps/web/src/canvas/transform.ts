@@ -1,4 +1,6 @@
 import type { BoardObject, BoardObjectPatch } from '@collabspace/shared';
+import { frameCentre, frameOf, rotatePoint, rotationOf } from './rotation';
+import { selectionBounds } from './geometry';
 import { measureText } from './text';
 import type { Point, Rect } from './viewport';
 
@@ -18,6 +20,11 @@ const CORNERS: RectHandle[] = ['nw', 'ne', 'se', 'sw'];
 /** Which handles apply to a selection. A lone line/arrow gets endpoints; text only scales. */
 export function handlesFor(objects: readonly BoardObject[]): HandleId[] {
   if (objects.length === 0) return [];
+  // A selection that includes a locked object cannot be resized or reshaped.
+  if (objects.some((o) => o.locked === true)) return [];
+  // Several objects scale uniformly when any of them is rotated (a non-uniform scale would shear
+  // a rotated frame), and only the corner handles scale uniformly.
+  if (objects.length > 1 && objects.some((o) => rotationOf(o) !== 0)) return CORNERS;
   if (objects.length === 1) {
     const o = objects[0]!;
     if (o.type === 'line' || o.type === 'arrow') return ['start', 'end'];
@@ -28,6 +35,11 @@ export function handlesFor(objects: readonly BoardObject[]): HandleId[] {
 
 /** World position of a handle for the given selection bounds / single object. */
 export function handlePosition(handle: HandleId, bounds: Rect, single?: BoardObject): Point {
+  // A single rotated object: the handle sits on the matching corner/edge of its ROTATED frame.
+  if (single && !isEndpointHandle(handle) && rotationOf(single) !== 0) {
+    const frame = frameOf(single)!;
+    return rotatePoint(handlePosition(handle, frame), frameCentre(frame), rotationOf(single));
+  }
   if (isEndpointHandle(handle)) {
     const o = single as Extract<BoardObject, { type: 'line' | 'arrow' }>;
     return handle === 'start' ? { x: o.x, y: o.y } : { x: o.x + o.dx, y: o.y + o.dy };
@@ -156,4 +168,75 @@ export function moveEndpointPatch(
 
 export function translatePatch(obj: BoardObject, dx: number, dy: number): BoardObjectPatch {
   return { x: obj.x + dx, y: obj.y + dy };
+}
+
+/**
+ * The rectangle a resize gesture starts from. For one rotated object that is its own (unrotated)
+ * frame, so the handles and the resize maths work in the object's local axes; otherwise it is the
+ * selection's bounding box, as before.
+ */
+export function resizeStartBounds(objects: readonly BoardObject[]): Rect | null {
+  if (objects.length === 1 && rotationOf(objects[0]!) !== 0) return frameOf(objects[0]!);
+  return selectionBounds(objects);
+}
+
+/** True when the gesture must keep the aspect ratio (several objects, one or more rotated). */
+export function mustScaleUniformly(objects: readonly BoardObject[]): boolean {
+  return objects.length > 1 && objects.some((o) => rotationOf(o) !== 0);
+}
+
+/**
+ * Patch for dragging `handle` of ONE rotated object to world point `world`. The pointer is taken
+ * into the object's local axes (inverse rotation about its centre), the frame is resized there, and
+ * the result is placed so the opposite edge/corner stays exactly where it was in the world. The
+ * rotation is not touched, and the dimensions follow the same rules as an unrotated resize
+ * (minimum size, aspect lock, text scaling).
+ */
+export function resizeRotatedPatch(
+  obj: BoardObject,
+  handle: RectHandle,
+  world: Point,
+  options: ResizeOptions = {},
+): BoardObjectPatch {
+  const frame = frameOf(obj);
+  const deg = rotationOf(obj);
+  if (!frame || deg === 0) {
+    const next = resizeRect(frame ?? selectionBounds([obj])!, handle, world, options);
+    return scaleObjectPatch(obj, frame ?? selectionBounds([obj])!, next);
+  }
+  const centre = frameCentre(frame);
+  const local = rotatePoint(world, centre, -deg);
+  const next = resizeRect(frame, handle, local, options);
+  const patch = scaleObjectPatch(obj, frame, next) as { width?: number; height?: number };
+  const w = patch.width ?? next.width;
+  const h = patch.height ?? next.height;
+
+  // The anchor is the edge/corner OPPOSITE the handle (as fractions of the frame: 0, 0.5, 1).
+  const fx = handle.includes('w') ? 1 : handle.includes('e') ? 0 : 0.5;
+  const fy = handle.includes('n') ? 1 : handle.includes('s') ? 0 : 0.5;
+  const placed = anchoredFrame(frame, deg, w, h, fx, fy);
+  return { ...patch, x: placed.x, y: placed.y };
+}
+
+/**
+ * The frame of size (w, h), rotated by `degrees` about its own centre, positioned so that the point
+ * at fractions (fx, fy) of it lands exactly where the same point of `frame` lands in the world.
+ * (0, 0) is the top-left corner, (1, 1) the bottom-right, (0.5, 0.5) the centre.
+ */
+export function anchoredFrame(
+  frame: Rect,
+  degrees: number,
+  w: number,
+  h: number,
+  fx: number,
+  fy: number,
+): Rect {
+  const anchor = rotatePoint(
+    { x: frame.x + fx * frame.width, y: frame.y + fy * frame.height },
+    frameCentre(frame),
+    degrees,
+  );
+  // New centre such that the rotated anchor of the new size lands on the old anchor.
+  const off = rotatePoint({ x: (fx - 0.5) * w, y: (fy - 0.5) * h }, { x: 0, y: 0 }, degrees);
+  return { x: anchor.x - off.x - w / 2, y: anchor.y - off.y - h / 2, width: w, height: h };
 }
