@@ -638,7 +638,7 @@ describe('collaboration UI', () => {
   });
 
   it('shares the real board URL and copies it', async () => {
-    const { board } = await openWelcome();
+    await openWelcome();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));

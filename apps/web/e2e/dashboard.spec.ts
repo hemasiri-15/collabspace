@@ -50,7 +50,7 @@ test('creates a blank board and opens its editor', async ({ page }) => {
       await route.fulfill({
         status: 201,
         contentType: 'application/json',
-        body: JSON.stringify({ board }),
+        body: JSON.stringify({ board, editorToken: 'fake-editor-token-123456789012345678901234' }),
       });
       return;
     }
@@ -134,7 +134,7 @@ test('creates a board from a template and opens its editor', async ({ page }) =>
       await route.fulfill({
         status: 201,
         contentType: 'application/json',
-        body: JSON.stringify({ board }),
+        body: JSON.stringify({ board, editorToken: 'fake-editor-token-123456789012345678901234' }),
       });
       return;
     }

@@ -16,9 +16,15 @@ const boardId = 'e2e-board';
 api.seed('E2E Collaboration Board', undefined, boardId);
 
 const hub = new FakeRealtimeHub(api);
-hub.role = new URLSearchParams(window.location.search).get('role') === 'viewer'
-  ? 'viewer'
-  : 'editor';
+const testRole = new URLSearchParams(window.location.search).get('role');
+hub.role = testRole === 'viewer' ? 'viewer' : 'editor';
+
+if (testRole === 'viewer') {
+  localStorage.setItem(
+    'collabspace:board:e2e-board:editorToken',
+    'fake-viewer-token-123456789012345678901234',
+  );
+}
 
 declare global {
   interface Window {

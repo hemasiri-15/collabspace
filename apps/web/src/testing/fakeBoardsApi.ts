@@ -139,7 +139,16 @@ export class FakeBoardsApi implements BoardsApi {
 
   async createViewerShare(id: string) {
     this.guard();
+    if (!this.rows.has(id)) throw new ApiError(404, 'not_found', 'Board not found.');
     return 'fake-viewer-token-123456789012345678901234';
+  }
+
+  async revokeViewerShare(id: string, _accessToken: string, viewerToken: string) {
+    this.guard();
+    if (!this.rows.has(id)) throw new ApiError(404, 'not_found', 'Board not found.');
+    if (viewerToken !== 'fake-viewer-token-123456789012345678901234') {
+      throw new ApiError(404, 'not_found', 'Viewer link not found.');
+    }
   }
 
   async claimLegacyEditorToken(id: string) {

@@ -5,6 +5,7 @@ import {
   boardIdSchema,
   createBoardRequestSchema,
   listBoardsQuerySchema,
+  revokeViewerShareRequestSchema,
   saveDocumentRequestSchema,
   updateBoardRequestSchema,
 } from '@collabspace/shared';
@@ -48,6 +49,14 @@ export function createBoardsRouter(service: BoardService, options: { allowLegacy
     res.status(201)
       .location(`/api/v1/boards/${result.board.id}`)
       .json(result);
+  });
+
+  router.delete('/:boardId/shares', async (req, res) => {
+    const id = boardId(req);
+    const token = bearerToken(req);
+    const body = parse(revokeViewerShareRequestSchema, req.body);
+    await service.revokeViewerShare(id, token, body.viewerToken);
+    res.status(204).end();
   });
 
   if (options.allowLegacyClaim) {

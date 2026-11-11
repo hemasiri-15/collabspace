@@ -306,6 +306,44 @@ describe('PUT /api/v1/boards/:id/document', () => {
     expect(r.status).toBe(413);
   });
 });
+describe('DELETE /api/v1/boards/:id/shares', () => {
+  it('allows editors to revoke viewer links and rejects viewer revocation', async () => {
+    const created = await call('POST', '/api/v1/boards');
+    const id = created.body.board.id;
+
+    const share = await call('POST', `/api/v1/boards/${id}/shares`);
+    expect(share.status).toBe(201);
+
+    const viewerToken = share.body.viewerToken;
+
+    const viewerAccess = await fetch(`${base}/api/v1/boards/${id}`, {
+      headers: { authorization: `Bearer ${viewerToken}` },
+    });
+    expect(viewerAccess.status).toBe(200);
+
+    const viewerRevoke = await fetch(`${base}/api/v1/boards/${id}/shares`, {
+      method: 'DELETE',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${viewerToken}`,
+      },
+      body: JSON.stringify({ viewerToken }),
+    });
+    expect(viewerRevoke.status).toBe(403);
+
+    const editorRevoke = await call(
+      'DELETE',
+      `/api/v1/boards/${id}/shares`,
+      { viewerToken },
+    );
+    expect(editorRevoke.status).toBe(204);
+
+    const revokedAccess = await fetch(`${base}/api/v1/boards/${id}`, {
+      headers: { authorization: `Bearer ${viewerToken}` },
+    });
+    expect(revokedAccess.status).toBe(403);
+  });
+});
 
 describe('DELETE /api/v1/boards/:id', () => {
   it('deletes only the target, then 404s', async () => {

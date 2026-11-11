@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: collabspace
-      POSTGRES_PASSWORD: collabspace_local_only
+      POSTGRES_PASSWORD: ${PROD_POSTGRES_PASSWORD:?Set PROD_POSTGRES_PASSWORD in .env}
       POSTGRES_DB: collabspace
     volumes:
       - collabspace-prod-pgdata:/var/lib/postgresql/data
@@ -19,7 +19,7 @@ services:
     restart: "no"
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://collabspace:collabspace_local_only@postgres:5432/collabspace
+      DATABASE_URL: postgres://collabspace:${PROD_POSTGRES_PASSWORD:?Set PROD_POSTGRES_PASSWORD in .env}@postgres:5432/collabspace
     command: ["./node_modules/.bin/tsx", "src/db/cli.ts", "migrate"]
     depends_on:
       postgres:
@@ -33,7 +33,7 @@ services:
       HOST: 0.0.0.0
       PORT: 4000
       LOG_LEVEL: info
-      DATABASE_URL: postgres://collabspace:collabspace_local_only@postgres:5432/collabspace
+      DATABASE_URL: postgres://collabspace:${PROD_POSTGRES_PASSWORD:?Set PROD_POSTGRES_PASSWORD in .env}@postgres:5432/collabspace
       ALLOWED_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
     depends_on:
       postgres:

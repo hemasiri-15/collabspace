@@ -46,14 +46,14 @@ test('viewer can open the share menu and copy the board link', async ({ page, co
 
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel('Board link')).toHaveValue(
-    'http://127.0.0.1:5173/board/e2e-board',
+    'http://127.0.0.1:5173/board/e2e-board#access=fake-viewer-token-123456789012345678901234',
   );
 
   await dialog.getByRole('button', { name: 'Copy link' }).click();
 
   await expect(dialog.getByRole('status')).toHaveText('Link copied.');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe('http://127.0.0.1:5173/board/e2e-board');
+    .toBe('http://127.0.0.1:5173/board/e2e-board#access=fake-viewer-token-123456789012345678901234');
 });
 
 test('viewer can export the board as SVG', async ({ page }) => {

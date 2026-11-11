@@ -99,9 +99,10 @@ export function Participants({ collab }: { collab: CollabClient }) {
 export function ShareMenu({ boardId, accessToken, isViewer }: { boardId: string; accessToken: string; isViewer: boolean }) {
   const api = useBoardsApi();
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState<'created' | 'yes' | 'failed' | 'error' | null>(null);
+  const [copied, setCopied] = useState<'created' | 'yes' | 'failed' | 'error' | 'revoked' | null>(null);
   const [sharing, setSharing] = useState(false);
   const [url, setUrl] = useState('');
+  const [viewerToken, setViewerToken] = useState('');
   const [name, setName] = useState(loadDisplayName);
   const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -129,6 +130,7 @@ export function ShareMenu({ boardId, accessToken, isViewer }: { boardId: string;
     setCopied(null);
     try {
       const token = await api.createViewerShare(boardId, accessToken);
+      setViewerToken(token);
       setUrl(`${window.location.origin}/board/${boardId}#access=${token}`);
       setCopied('created');
     } catch {
@@ -138,6 +140,23 @@ export function ShareMenu({ boardId, accessToken, isViewer }: { boardId: string;
     }
   };
 
+const revokeViewerLink = async () => {
+  if (!viewerToken) return;
+
+  setSharing(true);
+  setCopied(null);
+
+  try {
+    await api.revokeViewerShare(boardId, accessToken, viewerToken);
+    setViewerToken('');
+    setUrl(`${window.location.origin}/board/${boardId}`);
+    setCopied('revoked');
+  } catch {
+    setCopied('error');
+  } finally {
+    setSharing(false);
+  }
+};
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(url);
@@ -169,6 +188,16 @@ export function ShareMenu({ boardId, accessToken, isViewer }: { boardId: string;
           {!isViewer && <button type="button" className="btn btn-sm" disabled={sharing} onClick={() => void createViewerLink()}>
             {sharing ? 'Creating link…' : 'Create Viewer link'}
           </button>}
+          {!isViewer && viewerToken && (
+           <button
+             type="button"
+    className="btn btn-sm"
+    disabled={sharing}
+    onClick={() => void revokeViewerLink()}
+  >
+    {sharing ? 'Please wait…' : 'Revoke Viewer link'}
+  </button>
+)}
           {!isViewer && url.includes('#access=') && (
             <button type="button" className="btn btn-sm" onClick={() => {
               setUrl(`${window.location.origin}/board/${boardId}`);
@@ -197,7 +226,8 @@ export function ShareMenu({ boardId, accessToken, isViewer }: { boardId: string;
             {copied === 'yes' && 'Link copied.'}
             {copied === 'error' && 'Could not create Viewer link.'}
             {copied === 'failed' && 'Press Ctrl/⌘+C to copy the selected link.'}
-          </p>
+            {copied === 'revoked' && 'Viewer link revoked successfully.'}
+           </p>
           <label className="field-label" htmlFor="display-name">
             Your name in this board
           </label>
@@ -215,8 +245,8 @@ export function ShareMenu({ boardId, accessToken, isViewer }: { boardId: string;
             Shown to others on your cursor. Applies the next time you open a board.
           </p>
           <p className="muted small">
-            There are no accounts yet: anyone who can reach this server and has the link can edit.
-            Use it on a trusted network only.
+There are no accounts yet. Board links grant access according to their assigned role.
+Keep editor links private and share viewer links when read-only access is sufficient.
           </p>
         </div>
       )}

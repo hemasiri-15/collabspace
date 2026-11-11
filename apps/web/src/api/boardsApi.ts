@@ -60,6 +60,7 @@ export interface BoardsApi {
   saveDocument(id: string, request: SaveDocumentRequest, accessToken: string): Promise<BoardSummary>;
   remove(id: string, accessToken: string): Promise<void>;
   createViewerShare(id: string, accessToken: string): Promise<string>;
+  revokeViewerShare(id: string, accessToken: string, viewerToken: string): Promise<void>;
   claimLegacyEditorToken(id: string): Promise<string>;
 }
 
@@ -178,6 +179,17 @@ export function createHttpBoardsApi(
         { accessToken },
       );
       return result.viewerToken;
+    },
+    revokeViewerShare: async (id, accessToken, viewerToken) => {
+      await request(
+        'DELETE',
+        `/boards/${encodeURIComponent(id)}/shares`,
+        null,
+        {
+          accessToken,
+          body: { viewerToken },
+        },
+      );
     },
     remove: async (id, accessToken) => {
       await request('DELETE', `/boards/${encodeURIComponent(id)}`, null, { accessToken });

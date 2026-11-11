@@ -98,6 +98,12 @@ export const createBoardResponseSchema = z.object({
 export const createViewerShareResponseSchema = z.object({
   viewerToken: z.string().min(40).max(128),
 });
+
+export const revokeViewerShareRequestSchema = z
+  .object({
+    viewerToken: z.string().min(40).max(128),
+  })
+  .strict();
 export const boardWithDocumentResponseSchema = z.object({
   board: boardSummarySchema,
   document: documentPayloadSchema,

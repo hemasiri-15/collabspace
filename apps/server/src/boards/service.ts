@@ -83,6 +83,23 @@ export class BoardService {
     return viewerToken;
   }
 
+  async revokeViewerShare(
+    id: string,
+    editorToken: string,
+    viewerToken: string,
+  ): Promise<void> {
+    const role = await this.authorize(id, editorToken);
+    if (role !== 'editor') {
+      throw new HttpError(403, 'forbidden', 'Only an editor can revoke viewer links.');
+    }
+
+    const revoked = await this.repo.revokeViewerShare(
+      id,
+      hashAccessToken(viewerToken),
+    );
+    if (!revoked) throw notFound();
+  }
+
   async list(options: { limit: number; cursor?: string; q?: string }) {
     try {
       return await this.repo.list(options);

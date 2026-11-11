@@ -1242,3 +1242,173 @@ kbd {
     padding: 8px;
   }
 }
+
+/* ---------- Dashboard visual refinements ---------- */
+
+.dashboard {
+  min-height: 100vh;
+}
+
+.dash-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.dash-search input {
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.dash-search input:focus {
+  border-color: var(--accent);
+}
+
+.hero {
+  min-height: 180px;
+  padding: clamp(24px, 4vw, 40px);
+  background:
+    radial-gradient(ellipse at 95% 5%, var(--accent-soft), transparent 48%),
+    var(--surface);
+  transition: border-color 160ms ease;
+}
+
+.hero h1 {
+  font-size: clamp(25px, 3vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+}
+
+.hero p {
+  line-height: 1.65;
+}
+
+.hero .btn-lg {
+  flex-shrink: 0;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.hero .btn-lg:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.section-head {
+  align-items: center;
+}
+
+.chips {
+  gap: 8px;
+}
+
+.chip {
+  min-height: 34px;
+  padding-inline: 14px;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.template-grid .card-button {
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.template-grid .card-button:hover:not(:disabled) {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+}
+
+.template-grid .card-button:active:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.template-grid .card-title {
+  font-weight: 600;
+}
+
+.empty-state {
+  padding: clamp(24px, 4vw, 36px);
+  background: var(--surface);
+}
+
+.empty-state p {
+  max-width: 52ch;
+  line-height: 1.6;
+}
+
+.load-more {
+  padding-top: var(--space-4);
+}
+
+.chip:focus-visible,
+.card-button:focus-visible,
+.dash-search input:focus-visible,
+.hero .btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 720px) {
+  .dash-nav {
+    gap: var(--space-3);
+  }
+
+  .hero {
+    min-height: auto;
+    gap: var(--space-4);
+  }
+
+  .hero h1 {
+    font-size: 27px;
+  }
+
+  .section-head {
+    align-items: flex-start;
+  }
+
+  .chips {
+    width: 100%;
+  }
+
+  .chip {
+    min-height: 36px;
+  }
+
+  .template-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
+    gap: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .template-grid .card-button,
+  .hero .btn-lg,
+  .chip,
+  .dash-search input {
+    transition: none;
+  }
+
+  .template-grid .card-button:hover,
+  .hero .btn-lg:hover {
+    transform: none;
+  }
+}
+
+/* Stage 8: Mobile inspector usability */
+@media (max-width: 720px) {
+  .inspector {
+    top: 12px;
+    right: 12px;
+    width: min(224px, calc(100vw - 24px));
+    max-height: calc(100dvh - 180px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
