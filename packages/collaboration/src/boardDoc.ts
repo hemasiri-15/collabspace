@@ -7,6 +7,9 @@ import {
   MAX_SLIDES,
   parseBoardObject,
   parsePageSpec,
+  parseAnimationSpec,
+  DEFAULT_ANIMATION,
+  type AnimationSpec,
   type BoardObject,
   type BoardObjectPatch,
   type NewBoardObject,
@@ -67,6 +70,7 @@ export class BoardDoc {
   /** Local view filter (never synced): when set, reads and new objects are scoped to this slide. */
   private activeSlide: string | null = null;
   private pageCache: PageSpec | null | undefined;
+  private animationCache: AnimationSpec | undefined;
   private slideIdsCache: readonly string[] | null = null;
 
   private readonly cache = new Map<string, BoardObject>();
@@ -383,6 +387,26 @@ export class BoardDoc {
     this.localChange(() => this.meta.set('page', parsed));
   }
 
+  /** Animation timing (frame rate, loop, per-frame durations). Defaults when never set or invalid. */
+  getAnimation(): AnimationSpec {
+    if (!this.animationCache) {
+      this.animationCache = parseAnimationSpec(this.meta.get('animation')) ?? DEFAULT_ANIMATION;
+    }
+    return this.animationCache;
+  }
+
+  /**
+   * Set the animation timing. Timings for slides that no longer exist are dropped so the stored
+   * value stays bounded. Throws if the spec is invalid. One undo step.
+   */
+  setAnimation(spec: AnimationSpec): void {
+    const live = new Set(this.getSlideIds());
+    const frameMs = Object.fromEntries(Object.entries(spec.frameMs).filter(([id]) => live.has(id)));
+    const parsed = parseAnimationSpec({ ...spec, frameMs });
+    if (!parsed) throw new Error('Invalid animation specification');
+    this.localChange(() => this.meta.set('animation', parsed));
+  }
+
   /** Slide ids in presentation order. Duplicates (from concurrent moves) keep their first place. */
   getSlideIds(): readonly string[] {
     if (!this.slideIdsCache) this.slideIdsCache = [...new Set(this.slides.toArray())];
@@ -600,6 +624,7 @@ export class BoardDoc {
 
   private readonly onStructureChanged = (): void => {
     this.pageCache = undefined;
+    this.animationCache = undefined;
     this.slideIdsCache = null;
     this.version++;
     this.listeners.forEach((l) => l());

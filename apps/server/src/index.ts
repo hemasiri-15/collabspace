@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { LocalDevAuthorizer } from './realtime/authz';
 import { attachRealtime } from './realtime/socket';
+import { attachPlay } from './play/socket';
 import { RoomManager } from './realtime/rooms';
 import { createApp } from './app';
 import { createAiService } from './ai';
@@ -49,6 +50,7 @@ const realtime = attachRealtime(server, {
     .map((o) => o.trim())
     .filter(Boolean),
 });
+const play = attachPlay(realtime.io, { logger });
 
 server.listen(env.PORT, env.HOST, () => {
   logger.info({ port: env.PORT, host: env.HOST, env: env.NODE_ENV }, 'server listening');
@@ -73,6 +75,7 @@ function shutdown(signal: string): void {
     let failed = false;
     try {
       // Closes every socket and the HTTP server (waiting for in-flight requests)...
+      play.close();
       await realtime.close();
       // ...then writes any board that still has unsaved changes, and only then the pool goes.
       await rooms.flushAll();

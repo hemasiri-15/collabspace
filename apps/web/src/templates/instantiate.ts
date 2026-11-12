@@ -5,6 +5,7 @@ import {
   type DocumentKind,
   type PageSpec,
   type Template,
+  DEFAULT_ANIMATION,
 } from '@collabspace/shared';
 import { BoardDoc, validateDocumentModel } from '@collabspace/collaboration';
 import { bytesToBase64 } from '../api/base64';
@@ -134,6 +135,33 @@ export function blankProjectRequest(
     return {
       ...(options.title ? { title: options.title } : {}),
       kind,
+      document: { format: DOCUMENT_FORMAT, state: bytesToBase64(doc.encodeState()) },
+    };
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** An animation is a presentation whose slides are frames: a landscape page, a few empty frames, timing set. */
+export const ANIMATION_PAGE: PageSpec = {
+  width: 960,
+  height: 540,
+  background: '#ffffff',
+  label: 'Animation 16:9',
+};
+
+export function blankAnimationRequest(
+  options: { title?: string; frames?: number } = {},
+): CreateBoardRequest {
+  const doc = new BoardDoc();
+  try {
+    doc.setPage(ANIMATION_PAGE);
+    const frames = Math.max(1, Math.min(12, options.frames ?? 3));
+    for (let i = 0; i < frames; i++) doc.addSlide();
+    doc.setAnimation(DEFAULT_ANIMATION);
+    return {
+      title: options.title ?? 'Untitled animation',
+      kind: 'presentation',
       document: { format: DOCUMENT_FORMAT, state: bytesToBase64(doc.encodeState()) },
     };
   } finally {

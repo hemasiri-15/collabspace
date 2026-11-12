@@ -7,7 +7,7 @@ import type { CanvasPalette } from './palette';
 import { drawOverlay } from './overlay';
 import { onImageLoaded } from './imageCache';
 import { onProjectPreview } from './projectPreviews';
-import { renderScene, type RenderStats } from './renderer';
+import { renderScene, type RenderInput, type RenderStats } from './renderer';
 import type { ViewportStore } from './viewportStore';
 import { wheelZoomFactor, type Point } from './viewport';
 
@@ -18,6 +18,8 @@ export interface UseCanvasOptions {
   controller: EditorController;
   palette: CanvasPalette;
   tool: ToolId;
+  /** Onion-skin frames drawn beneath the page content (see RenderInput.ghosts). */
+  ghosts?: RenderInput['ghosts'];
   /** Called with the latest frame stats (for diagnostics). Not called per React render. */
   onFrame?: (stats: RenderStats) => void;
 }
@@ -40,17 +42,20 @@ export function useCanvas({
   controller,
   palette,
   tool,
+  ghosts,
   onFrame,
 }: UseCanvasOptions): void {
   // Latest values for handlers that must not re-subscribe on every render.
   const paletteRef = useRef(palette);
   const toolRef = useRef(tool);
   const onFrameRef = useRef(onFrame);
+  const ghostsRef = useRef(ghosts);
   const scheduleRef = useRef<() => void>(() => {});
   const resetCursorRef = useRef<() => void>(() => {});
   paletteRef.current = palette;
   toolRef.current = tool;
   onFrameRef.current = onFrame;
+  ghostsRef.current = ghosts;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -85,6 +90,7 @@ export function useCanvas({
         hiddenIds: rs.hiddenIds,
         extra: rs.extra,
         page: doc.getPage(),
+        ...(ghostsRef.current && { ghosts: ghostsRef.current }),
       });
       drawOverlay(ctx, {
         size,
@@ -95,6 +101,7 @@ export function useCanvas({
         selectionBounds: rs.selectionBounds,
         handles: rs.handles,
         marquee: rs.marquee,
+        guides: rs.guides,
       });
       onFrameRef.current?.(stats);
     };
@@ -306,5 +313,5 @@ export function useCanvas({
   useEffect(() => {
     scheduleRef.current();
     resetCursorRef.current();
-  }, [palette, tool]);
+  }, [palette, tool, ghosts]);
 }

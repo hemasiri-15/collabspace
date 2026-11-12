@@ -16,6 +16,8 @@ export interface OverlayInput {
   selectionBounds: Rect | null;
   handles: readonly HandleId[];
   marquee: Rect | null;
+  /** Symmetry guide lines in world units (drawn dashed, never part of the document). */
+  guides?: ReadonlyArray<readonly [Point, Point]>;
 }
 
 export const HANDLE_SIZE = 9;
@@ -64,6 +66,21 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = palette.accent;
+
+  if (input.guides && input.guides.length) {
+    ctx.save();
+    ctx.setLineDash([8, 6]);
+    ctx.globalAlpha = 0.7;
+    ctx.beginPath();
+    for (const [a, b] of input.guides) {
+      const sa = worldToScreen(viewport, a);
+      const sb = worldToScreen(viewport, b);
+      ctx.moveTo(sa.x, sa.y);
+      ctx.lineTo(sb.x, sb.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
 
   const toScreen = (r: Rect) => {
     const tl = worldToScreen(viewport, { x: r.x, y: r.y });

@@ -22,6 +22,11 @@ export interface RenderInput {
   /** Extra objects drawn on top, e.g. a shape being created. Never part of the document. */
   extra?: readonly BoardObject[];
   /**
+   * Onion skin: other frames drawn faintly beneath the current one. Never part of the document,
+   * never selectable. Each ghost is drawn at `alpha` (0..1).
+   */
+  ghosts?: ReadonlyArray<{ objects: readonly BoardObject[]; alpha: number }>;
+  /**
    * Designs and slides: the bounded page. It is painted with its own background, `auto` ink is
    * resolved against that background (not the app theme), and everything outside it is dimmed so
    * what will be exported is obvious.
@@ -89,6 +94,14 @@ export function renderScene(ctx: CanvasRenderingContext2D, input: RenderInput): 
     if (drawTransformed(ctx, obj, viewport, size, dpr, ink)) drawn++;
     else groupFailures++;
   };
+  if (input.ghosts) {
+    for (const g of input.ghosts) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, Math.max(0, g.alpha));
+      for (const obj of g.objects) paint(obj);
+      ctx.restore();
+    }
+  }
   for (const stored of objects) {
     if (hiddenIds?.has(stored.id)) continue;
     paint(overrides?.get(stored.id) ?? stored);

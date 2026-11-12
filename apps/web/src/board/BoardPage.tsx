@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CollabClient, type BoardDoc } from '@collabspace/collaboration';
 import { contrastInk, type BoardObject, type BoardSummary } from '@collabspace/shared';
 import { useBoardsApi } from '../api/BoardsApiContext';
@@ -17,6 +17,9 @@ import { BrandMark } from '../components/BrandMark';
 import { ExportMenu, type ExportItem } from '../components/ExportMenu';
 import { PageInspector } from '../components/PageInspector';
 import { SlideStrip } from '../components/SlideStrip';
+import { BrushPanel } from '../components/BrushPanel';
+import { AnimateDock } from '../components/AnimateDock';
+import { DEFAULT_ONION, ghostFrames, type OnionSettings } from '../animate/onion';
 import { EDITORS, projectPath } from '../editors/registry';
 import { ProjectPicker } from '../components/ProjectPicker';
 import { configureProjectPreviews, refreshProjectPreviews } from '../canvas/projectPreviews';
@@ -123,6 +126,21 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
   const [layersOpen, setLayersOpen] = useState(false);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const animate = isDeck && searchParams.has('animate');
+  const startedDrawing = useRef(false);
+
+  useEffect(() => {
+    if (startedDrawing.current || !searchParams.has('draw')) return;
+    startedDrawing.current = true;
+    dispatch(toolSelected('pen'));
+  }, [searchParams, dispatch]);
+
+  const [onion, setOnion] = useState<OnionSettings>({
+    ...DEFAULT_ONION,
+    enabled: true,
+  });
+
   // A deck edits one slide at a time: scope the document to the first before anything reads it.
   const [activeSlide, setActiveSlide] = useState<string | null>(() => {
     if (!isDeck) return null;
@@ -195,7 +213,14 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
   );
 
   const palette = canvasPalettes[theme];
-  useCanvas({ canvasRef, doc, store, controller, palette, tool });
+  const docVersion = useDocVersion(doc);
+  const ghosts = useMemo(
+    () => (animate ? ghostFrames(doc, slideIds, activeSlide, onion) : undefined),
+    // The document version covers edits to the neighbouring frames.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [animate, doc, slideIds, activeSlide, onion, docVersion],
+  );
+  useCanvas({ canvasRef, doc, store, controller, palette, tool, ...(ghosts && { ghosts }) });
 
   const fit = useCallback(() => {
     store.setInsets(floatingUiInsets(isDeck));
@@ -463,6 +488,22 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
           {icons.redo}
         </button>
         <Participants collab={collab} />
+        {isDeck && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-pressed={animate}
+            onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              if (animate) next.delete('animate');
+              else next.set('animate', '');
+              setSearchParams(next, { replace: true });
+            }}
+            title="Treat the slides as animation frames"
+          >
+            Animate
+          </button>
+        )}
         <ExportMenu
           items={exportItems}
           label={def.kind === 'whiteboard' ? 'Export board' : `Export ${def.label.toLowerCase()}`}
@@ -594,6 +635,20 @@ function Editor({ board, doc }: { board: BoardSummary; doc: BoardDoc }) {
             onMove={moveSlide}
           />
         )}
+        {animate && page && (
+          <AnimateDock
+            doc={doc}
+            page={page}
+            slideIds={slideIds}
+            active={activeSlide}
+            onSelect={selectSlide}
+            onError={(m) => setNotice(m)}
+            onion={onion}
+            onOnion={setOnion}
+            title={title}
+          />
+        )}
+        {tool === 'pen' && <BrushPanel controller={controller} />}
         <ToolRail
           active={tool}
           onSelect={(t) => dispatch(toolSelected(t))}

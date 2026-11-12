@@ -15,7 +15,7 @@ import { describeError, useBoards } from '../persistence/useBoards';
 import { CURRENT_CAPABILITIES, categorySummary, evaluateCompatibility } from '../templates/compat';
 import { useFavorites } from '../templates/favorites';
 import { EDITOR_LIST } from '../editors/registry';
-import { blankProjectRequest, projectRequestFromTemplate } from '../templates/instantiate';
+import { blankAnimationRequest, blankProjectRequest, projectRequestFromTemplate } from '../templates/instantiate';
 import { TEMPLATES } from '../templates/registry';
 import { searchTemplates } from '../templates/search';
 import { formatRelative } from '../board/formatTime';
@@ -158,6 +158,25 @@ export function Dashboard() {
       navigate(`/board/${board.id}`);
     }, setNotice);
 
+  /** A new square drawing: a design with the pen tool and brush panel ready. */
+  const createDrawing = () =>
+    guarded(async () => {
+      const board = await api.create(
+        blankProjectRequest('design', {
+          title: 'Untitled drawing',
+          page: { width: 1080, height: 1080, background: '#ffffff', label: 'Drawing 1080 × 1080' },
+        }),
+      );
+      navigate(`/board/${board.id}?draw`);
+    }, setNotice);
+
+  /** A new animation: a presentation whose slides are frames. Opens with the timeline showing. */
+  const createAnimation = () =>
+    guarded(async () => {
+      const board = await api.create(blankAnimationRequest());
+      navigate(`/board/${board.id}?animate`);
+    }, setNotice);
+
   /** Builds a fresh, validated copy and saves it as the user's own board. Navigates only on success. */
   const createFromTemplate = (template: Template) =>
     guarded(async () => {
@@ -257,6 +276,21 @@ export function Dashboard() {
             onClick={() => setCopilotOpen(true)}
           >
             {icons.sparkle} <span className="side-label">CollabAI</span>
+          </button>
+          <button type="button" className="side-link" title={sideCollapsed ? 'Play' : undefined} onClick={() => navigate('/play')}>
+            <span aria-hidden="true">🎮</span> <span className="side-label">Play</span>
+          </button>
+          <button type="button" className="side-link" title={sideCollapsed ? 'Animate' : undefined} onClick={() => void createAnimation()}>
+            <span aria-hidden="true">🎞️</span> <span className="side-label">Animate</span>
+          </button>
+          <button type="button" className="side-link" title={sideCollapsed ? 'Learn' : undefined} onClick={() => navigate('/learn')}>
+            <span aria-hidden="true">📚</span> <span className="side-label">Learn</span>
+          </button>
+          <button type="button" className="side-link" title={sideCollapsed ? 'Draw & Paint' : undefined} onClick={() => void createDrawing()}>
+            <span aria-hidden="true">🎨</span> <span className="side-label">Draw & Paint</span>
+          </button>
+          <button type="button" className="side-link" title={sideCollapsed ? 'Video' : undefined} onClick={() => navigate('/video')}>
+            <span aria-hidden="true">🎬</span> <span className="side-label">Open Video Studio</span>
           </button>
         </nav>
         <div className="side-foot">
@@ -399,6 +433,50 @@ export function Dashboard() {
                   </button>
                 </li>
               ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="studios-title" className="dash-section">
+            <div className="section-head">
+              <h2 id="studios-title">Creative Studios</h2>
+              <p className="muted small">Explore, create, animate, collaborate and learn.</p>
+            </div>
+            <ul className="new-grid">
+              <li className="new-card">
+                <h3>Play</h3>
+                <p className="muted small">Create and play together in real time.</p>
+                <button type="button" className="btn" onClick={() => navigate('/play')}>
+                  Open Play
+                </button>
+              </li>
+              <li className="new-card">
+                <h3>Animate</h3>
+                <p className="muted small">Bring your ideas to life with animation tools.</p>
+                <button type="button" className="btn" onClick={() => void createAnimation()} disabled={busy}>
+                  Create animation
+                </button>
+              </li>
+              <li className="new-card">
+                <h3>Learn</h3>
+                <p className="muted small">Explore guided creative lessons and activities.</p>
+                <button type="button" className="btn" onClick={() => navigate('/learn')}>
+                  Start learning
+                </button>
+              </li>
+              <li className="new-card">
+                <h3>Draw &amp; Paint</h3>
+                <p className="muted small">Sketch, paint and experiment with brushes.</p>
+                <button type="button" className="btn" onClick={() => void createDrawing()} disabled={busy}>
+                  Start drawing
+                </button>
+              </li>
+              <li className="new-card">
+                <h3>Video</h3>
+                <p className="muted small">Create and arrange clips in your video workspace.</p>
+                <button type="button" className="btn" onClick={() => navigate('/video')}>
+                  Open Video
+                </button>
+              </li>
             </ul>
           </section>
 

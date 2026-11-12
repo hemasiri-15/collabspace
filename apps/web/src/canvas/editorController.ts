@@ -2,6 +2,7 @@ import type { BoardDoc } from '@collabspace/collaboration';
 import {
   createId,
   LIMITS,
+  contrastInk,
   normalizeRotation,
   type BoardObject,
   type BoardObjectPatch,
@@ -17,6 +18,15 @@ import {
   simplifyPath,
   toFreehandGeometry,
 } from './drawing';
+import {
+  DEFAULT_BRUSH,
+  normalizeBrush,
+  smoothPoints,
+  symmetryCopies,
+  symmetryGuides,
+  withAlpha,
+  type BrushSettings,
+} from './brush';
 import { alignEntries, distributeEntries, type AlignEdge, type DistributeAxis } from './align';
 import { EditorSession } from './editorSession';
 import { selectionBounds } from './geometry';
@@ -96,6 +106,8 @@ export interface RenderState {
   selection: readonly BoardObject[];
   selectionBounds: Rect | null;
   handles: readonly HandleId[];
+  /** Symmetry guide lines while the pen is active and symmetry is on. */
+  guides: ReadonlyArray<readonly [Point, Point]>;
 }
 
 type Entries = Array<[string, BoardObjectPatch]>;
@@ -143,10 +155,11 @@ type Gesture =
       alt: boolean;
       screenDist: number;
     }
-  | { kind: 'pen'; points: Point[] }
+  | { kind: 'pen'; points: Point[]; center: Point; erased: Set<string> }
   | { kind: 'click-create'; tool: 'text' | 'sticky'; at: Point };
 
 const NO_IDS: ReadonlySet<string> = new Set();
+const NO_GUIDES: ReadonlyArray<readonly [Point, Point]> = [];
 const NO_PREVIEW: ReadonlyMap<string, BoardObject> = new Map();
 
 /**
@@ -169,6 +182,9 @@ export class EditorController {
   private gesture: Gesture | null = null;
   private preview: Map<string, BoardObject> = new Map();
   private draft: BoardObject | null = null;
+  /** Mirrored / rotated copies of the pen stroke being drawn (symmetry), shown while drawing. */
+  private draftExtra: BoardObject[] = [];
+  private brush: BrushSettings = DEFAULT_BRUSH;
   private marquee: Rect | null = null;
   private pending: BoardObject | null = null;
   private editText = '';
@@ -235,8 +251,14 @@ export class EditorController {
         break;
       }
       case 'pen':
-        this.gesture = { kind: 'pen', points: [world] };
-        this.draft = this.penDraft([world]);
+        this.gesture = {
+          kind: 'pen',
+          points: [world],
+          center: this.symmetryCenter(),
+          erased: new Set(),
+        };
+        if (this.brush.eraser) this.eraseAt(this.gesture, world);
+        else this.updatePenDraft(this.gesture);
         break;
       case 'text':
       case 'sticky':
@@ -291,7 +313,8 @@ export class EditorController {
           g.points.length < MAX_PEN_POINTS
         ) {
           g.points.push(world);
-          this.draft = this.penDraft(g.points);
+          if (this.brush.eraser) this.eraseAt(g, world);
+          else this.updatePenDraft(g);
         }
         break;
       }
@@ -314,6 +337,7 @@ export class EditorController {
     }
     this.preview = new Map();
     this.draft = null;
+    this.draftExtra = [];
     this.marquee = null;
     this.notify();
   }
@@ -324,6 +348,7 @@ export class EditorController {
     this.gesture = null;
     this.preview = new Map();
     this.draft = null;
+    this.draftExtra = [];
     this.marquee = null;
     this.notify();
   }
@@ -776,12 +801,17 @@ export class EditorController {
     const showChrome = !editing && !(this.gesture && this.gesture.kind === 'create');
     return {
       overrides: this.preview.size ? this.preview : NO_PREVIEW,
-      hiddenIds: editing ? new Set([editing.id]) : NO_IDS,
-      extra: this.draft ? [this.draft] : [],
+      hiddenIds: editing
+        ? new Set([editing.id])
+        : this.gesture?.kind === 'pen' && this.gesture.erased.size
+          ? this.gesture.erased
+          : NO_IDS,
+      extra: this.draft ? [this.draft, ...this.draftExtra] : [],
       marquee: this.marquee,
       selection: showChrome ? selection : [],
       selectionBounds: showChrome ? selectionBounds(selection) : null,
       handles: showChrome && !this.gesture?.kind.startsWith('marquee') ? handlesFor(selection) : [],
+      guides: this.getTool() === 'pen' ? this.getSymmetryGuides() : NO_GUIDES,
     };
   }
 
@@ -973,7 +1003,7 @@ export class EditorController {
         this.commitShape(g);
         break;
       case 'pen':
-        this.commitPen(g.points);
+        this.commitPen(g);
         break;
       case 'click-create':
         this.beginNew(g);
@@ -1009,17 +1039,26 @@ export class EditorController {
     this.requestTool('select');
   }
 
-  private commitPen(points: Point[]): void {
-    const eps = 0.6 / this.viewport.get().zoom;
-    const geometry = toFreehandGeometry(points.length > 1 ? simplifyPath(points, eps) : points);
-    this.addAndSelect({
-      id: DRAFT_ID,
-      z: 0,
-      type: 'freehand',
-      ...geometry,
-      stroke: this.getStyle().stroke,
-      strokeWidth: DEFAULT_STYLE.strokeWidth,
-    });
+  private commitPen(g: Extract<Gesture, { kind: 'pen' }>): void {
+    if (this.brush.eraser) {
+      if (g.erased.size) this.doc.remove([...g.erased]);
+      return;
+    }
+    const strokes = this.penStrokes(g, true);
+    if (strokes.length === 0) return;
+    const room = LIMITS.maxObjectsPerBoard - this.doc.getObjects().length;
+    if (strokes.length > room) {
+      throw new Error('This board is full: no room for that stroke.');
+    }
+    const groupId = strokes.length > 1 ? createId() : undefined;
+    const ids = this.addAll(
+      strokes.map((s) => {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { id, z, ...rest } = s;
+        return { ...rest, ...(groupId && { groupId }) } as NewBoardObject;
+      }),
+    );
+    this.session.select(ids);
     // The pen stays active so several strokes can be drawn in a row.
   }
 
@@ -1089,15 +1128,83 @@ export class EditorController {
     };
   }
 
-  private penDraft(points: Point[]): BoardObject {
-    return {
+  /** The pen stroke(s) for a gesture: the drawn one plus its symmetry copies. */
+  private penStrokes(g: Extract<Gesture, { kind: 'pen' }>, final: boolean): BoardObject[] {
+    const b = this.brush;
+    const zoom = this.viewport.get().zoom;
+    let pts = g.points;
+    if (final && pts.length > 1) {
+      pts = smoothPoints(pts, b.smoothing);
+      pts = simplifyPath(pts, (0.6 + b.smoothing * 1.2) / zoom);
+    }
+    const all = [pts, ...symmetryCopies(pts, b.symmetry, g.center, b.radialCount)];
+    return all.map((p) => ({
       id: DRAFT_ID,
       z: 0,
-      type: 'freehand',
-      ...toFreehandGeometry(points),
-      stroke: this.getStyle().stroke,
-      strokeWidth: DEFAULT_STYLE.strokeWidth,
-    };
+      type: 'freehand' as const,
+      ...toFreehandGeometry(p),
+      stroke: withAlpha(this.penInk(), b.opacity),
+      strokeWidth: b.width,
+    })) as BoardObject[];
+  }
+
+  /**
+   * The colour to draw with. The default stroke is the theme-adaptive 'auto' ink, which cannot
+   * carry alpha; a translucent brush therefore uses the page's contrast ink, or indigo on an open board.
+   */
+  private penInk(): string {
+    const stroke = this.getStyle().stroke;
+    if (this.brush.opacity >= 1 || stroke !== 'auto') return stroke;
+    const page = this.doc.getPage();
+    return page ? contrastInk(page.background) : '#6366f1';
+  }
+
+  private updatePenDraft(g: Extract<Gesture, { kind: 'pen' }>): void {
+    const [first, ...rest] = this.penStrokes(g, false);
+    this.draft = first ?? null;
+    this.draftExtra = rest;
+  }
+
+  /** Eraser: mark the unlocked freehand strokes under the pointer; they are removed on release. */
+  private eraseAt(g: Extract<Gesture, { kind: 'pen' }>, world: Point): void {
+    const tol = this.brush.width / 2 + this.tolerance();
+    for (const o of this.doc.getObjects()) {
+      if (o.type !== 'freehand' || isLocked(o) || g.erased.has(o.id)) continue;
+      if (hitTestAt([o], world, tol)) g.erased.add(o.id);
+    }
+  }
+
+  // ---------------------------------------------------------------- brush
+
+  getBrush(): BrushSettings {
+    return this.brush;
+  }
+
+  setBrush(next: Partial<BrushSettings>): void {
+    this.brush = normalizeBrush({ ...this.brush, ...next });
+    this.notify();
+  }
+
+  /** Where symmetry mirrors about: the page centre, or the middle of the view on an open board. */
+  private symmetryCenter(): Point {
+    const page = this.doc.getPage();
+    if (page) return { x: page.width / 2, y: page.height / 2 };
+    const size = this.viewport.getSize();
+    const c = screenToWorld(this.viewport.get(), { x: size.width / 2, y: size.height / 2 });
+    return { x: Math.round(c.x), y: Math.round(c.y) };
+  }
+
+  /** Guide lines for the current symmetry mode, in world units (empty when off). */
+  getSymmetryGuides(): Array<[Point, Point]> {
+    if (this.brush.symmetry === 'off') return [];
+    const page = this.doc.getPage();
+    const extent = page ? Math.max(page.width, page.height) : 4000;
+    return symmetryGuides(
+      this.brush.symmetry,
+      this.symmetryCenter(),
+      extent,
+      this.brush.radialCount,
+    );
   }
 }
 
