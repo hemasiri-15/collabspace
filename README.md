@@ -29,14 +29,11 @@
 | Project | CollabSpace |
 | Project type | Full-stack collaborative creative platform |
 | Submission | CS50 Final Project |
-| Author | Hema Siri Guduru |
-| Institution | Mahindra University, Hyderabad |
 | Frontend | React, TypeScript, Vite |
 | Backend | Node.js, Express |
 | Database | PostgreSQL |
 | Real-time collaboration | Yjs, Socket.IO |
 | Package manager | pnpm |
-| Repository | `hemasiri-15/collabspace` |
 
 **Demonstration:** [Add project demonstration video URL]
 
