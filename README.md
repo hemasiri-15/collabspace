@@ -28,7 +28,6 @@
 |---|---|
 | Project | CollabSpace |
 | Project type | Full-stack collaborative creative platform |
-| Submission | CS50 Final Project |
 | Frontend | React, TypeScript, Vite |
 | Backend | Node.js, Express |
 | Database | PostgreSQL |
@@ -126,8 +125,6 @@ CollabSpace is organised around a central workspace and a collection of creative
   Express    Yjs + Socket   PostgreSQL
               .IO
 ```
-
-The diagram represents the conceptual platform structure, not a claim that every studio uses an identical document model.
 
 # 4. Creative studios
 
@@ -871,6 +868,8 @@ Using a single generic editor for every activity would make the application diff
 
 CollabSpace instead uses distinct project types and editing experiences while reusing shared infrastructure where appropriate.
 
+Multi-instance real-time collaboration: Multiple users can open the same shared workspace in separate browser sessions and collaborate through synchronized updates, live cursor presence, and persistent workspace changes.
+
 ## 12.2 Collaborative state and persistent storage
 
 Real-time collaboration introduces a distinction between the current working state and the durable saved state.
@@ -940,7 +939,6 @@ Potential future directions include:
 
 ### Infrastructure
 - Production deployment.
-- Multi-instance collaboration support.
 - More extensive browser automation.
 - Reproducible performance benchmarks.
 - Improved monitoring and operational tooling.
@@ -949,7 +947,7 @@ These items are future development directions and are not represented as complet
 
 # 15. Project verification
 
-The V4 implementation has been checked through:
+The implementation has been checked through:
 
 - Monorepo production build.
 - TypeScript type checking.
@@ -960,25 +958,4 @@ The V4 implementation has been checked through:
 - Web application automated tests.
 - Manual two-browser workspace collaboration checks.
 
-See the testing section for the recorded results and the exact web test command.
 
-# 16. Author
-
-**Hema Siri Guduru**
-
-B.Tech Computer Science and Engineering
-Mahindra University, Hyderabad
-
-GitHub: [@hemasiri-15](https://github.com/hemasiri-15)
-
-Project: [CollabSpace](https://github.com/hemasiri-15/collabspace)
-
----
-
-<p align="center">
-  <strong>CollabSpace</strong>
-  <br/>
-  Think together. Create together.
-  <br/><br/>
-  Built with React, TypeScript, Node.js, PostgreSQL, Yjs, and Socket.IO.
-</p>
