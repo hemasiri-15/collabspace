@@ -509,7 +509,7 @@ CollabSpace is structured as a monorepo so that application responsibilities can
 
 ```text
 +-------------------------------------------------------+
-|                    COLLABSPACE                         |
+|                    COLLABSPACE                        |
 +-------------------------------------------------------+
 |                                                       |
 |                    FRONTEND                           |
@@ -517,16 +517,16 @@ CollabSpace is structured as a monorepo so that application responsibilities can
 |   React 19 + TypeScript + Vite                        |
 |                                                       |
 |   +----------------+  +-----------------------------+ |
-|   | Workspace     |  | Creative Editors & Studios  | |
+|   | Workspace      |  | Creative Editors & Studios  | |
 |   +----------------+  +-----------------------------+ |
-|   | Project Cards |  | Whiteboard                  | |
-|   | Templates     |  | Design                      | |
-|   | Navigation    |  | Presentation                | |
-|   +----------------+  | Play / Animate / Learn     | |
-|                       | Draw & Paint / Video       | |
+|   | Project Cards  |  | Whiteboard                  | |
+|   | Templates      |  | Design                      | |
+|   | Navigation     |  | Presentation                | |
+|   +----------------+  | Play / Animate / Learn      | |
+|                       | Draw & Paint / Video        | |
 |                       +-----------------------------+ |
 |                              |                        |
-|                    API / Collaboration Client        |
+|                    API / Collaboration Client         |
 +------------------------------|------------------------+
                                |
               +----------------+----------------+
