@@ -958,4 +958,6 @@ The implementation has been checked through:
 - Web application automated tests.
 - Manual two-browser workspace collaboration checks.
 
+## Project Presentation
 
+View the project slides: [CollabSpace Presentation](presentation/CollabSpace_Presentation.pptx)
