@@ -1,333 +1,987 @@
 # CollabSpace
 
-A real-time collaborative whiteboard built as a full-stack TypeScript monorepo.
+<p align="center">
+  <strong>One space. Multiple creative worlds. Unlimited ways to collaborate.</strong>
+</p>
 
-> **Status: Stage 3 of 9: a complete local editor with server-side persistence.**
-> Boards are stored in PostgreSQL and survive page refreshes and server restarts. There is **no
-> multiplayer, authentication or sharing yet**, and the API is unauthenticated: run it only on a
-> trusted local machine (the server binds to `127.0.0.1` by default).
+<p align="center">
+  A collaborative creative workspace for visual thinking, design, drawing, learning, animation, and media organisation.
+</p>
 
-## What works today
+<p align="center">
+  <a href="https://github.com/hemasiri-15/collabspace">Repository</a>
+  ·
+  <a href="#getting-started">Getting Started</a>
+  ·
+  <a href="#architecture">Architecture</a>
+  ·
+  <a href="#creative-studios">Creative Studios</a>
+  ·
+  <a href="#testing-and-verification">Testing</a>
+</p>
 
-| Area                                                                                                                                          | State                                           |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Infinite canvas: pan, zoom-at-cursor, pinch, fit-to-screen, DPR-aware, viewport culling                                                       | Working                                         |
-| Tools: select, hand, rectangle, ellipse, line, arrow, pen (freehand), text, sticky note                                                       | Working                                         |
-| Selection, move, resize, nudge, delete, duplicate, z-order, inspector                                                                         | Working                                         |
-| Text and sticky-note editing                                                                                                                  | Working                                         |
-| Undo / redo of your own edits (one step per gesture)                                                                                          | Working (history is per session, reset on load) |
-| Export as SVG and JSON                                                                                                                        | Working                                         |
-| PostgreSQL persistence with versioned SQL migrations                                                                                          | Working                                         |
-| REST API `/api/v1`: create, list (paginated), load, rename, save document, delete                                                             | Working                                         |
-| Dashboard on real data: loading / empty / error states, create, rename, delete                                                                | Working                                         |
-| Dashboard: create a design, template gallery with categories, recent projects, server-side title search                                       | Working                                         |
-| Templates: 7 validated definitions (slide, poster, social post, mind map, retro, tour, architecture), each creates an independent saved board | Working                                         |
-| Editor: align (6 edges) and distribute (H/V) for multi-selection, one undo step                                                               | Working                                         |
-| Real-time multiplayer: shared board URL, live sync of all edits, per-user undo                                                                | Working (two-browser tested)                    |
-| Presence: avatars, participant count, live cursors and selections                                                                             | Working                                         |
-| Connection status: Saved / Saving / Reconnecting · edits waiting / Offline / Denied / Deleted                                                 | Working; "Saved" means committed to PostgreSQL  |
-| Reconnect, refresh and server-restart recovery; offline edits merge on return                                                                 | Working (tab must stay open while offline)      |
-| REST saves merge into the live document (never overwrite)                                                                                     | Working                                         |
-| `/healthz` (liveness) and `/readyz` (database reachable and schema current)                                                                   | Working                                         |
-| Board document (Yjs) with per-field merge, validation, per-client undo                                                                        | Working                                         |
-| Accounts, real permissions, snapshots/history, Docker image, CI, committed Playwright suite                                                   | **Not started** (see roadmap)                   |
+---
 
-### Known limitations
+## Project information
 
-- **No accounts, so no real access control.** Anyone who can reach the server and knows a board
-  URL can read and edit it. Display names are labels, not identities. The server has an
-  `Authorizer` seam (`apps/server/src/realtime/authz.ts`) where real checks attach; until then use
-  it on a trusted network only. Origin checking limits which _websites_ can connect, not which people.
-- **Single server process.** Live rooms are in memory; there is no Redis adapter, so running two
-  server instances would split a board's room. Restarting the server is safe (clients rejoin and
-  re-send), but is not "zero downtime".
-- **Offline edits live in the open tab.** They merge when the connection returns, but are lost if
-  the tab is closed or reloaded while still offline (nothing is stored in IndexedDB yet). The
-  browser warns before leaving with unconfirmed edits.
-- **Dashboard thumbnails are placeholders** derived from the board id, not a rendering of the
-  board (the list API deliberately returns no document content).
-- **Saves send the whole document** (Yjs full state), at most about once per second of
-  continuous editing. Fine for the supported limits (4 MiB / 20,000 objects); not incremental.
-- **No version history.** Only the current saved document is stored.
-- **No JSON import**, grouping, attached connectors, rotation, images or copy/paste.
-- Resizing never flips an object; the marquee selects only fully enclosed objects; canvas
-  objects are not keyboard-navigable (shortcuts, tool bar and inspector are).
-- Verified in Chromium only. Tests that need PostgreSQL fail (they do not skip) when it is down.
+| Field | Details |
+|---|---|
+| Project | CollabSpace |
+| Project type | Full-stack collaborative creative platform |
+| Submission | CS50 Final Project |
+| Author | Hema Siri Guduru |
+| Institution | Mahindra University, Hyderabad |
+| Frontend | React, TypeScript, Vite |
+| Backend | Node.js, Express |
+| Database | PostgreSQL |
+| Real-time collaboration | Yjs, Socket.IO |
+| Package manager | pnpm |
+| Repository | `hemasiri-15/collabspace` |
 
-## V3 additions: gradients, pictures, flagship templates
+**Demonstration:** [Add project demonstration video URL]
 
-- Rectangles and ellipses accept a gradient fill; a new Image object shows built-in procedural artwork or a small picture you add (PNG, JPEG, WebP, up to 400 KB after downscaling, no remote URLs). Both export to PNG and SVG.
-- 77 flagship templates (posters, covers, stories, posts, decks, mind maps, roadmaps, kanban, journey maps) with a Flagship strip and filter in the library. The other 1,360 templates are untouched.
-- Eight new palette presets (Midnight Studio, Violet Aurora, Oceanic, Warm Editorial, Minimal Monochrome, Soft Pastel, Sunset, Botanical) in the existing palette menu.
-- The dashboard sidebar and the editor's Properties panel collapse and remember their state.
-- Faster first load: the editor is loaded on demand and vendor code is split into cached chunks.
+---
 
-See `APPLY.md` for how to bring these changes into an existing checkout, and `docs/decisions.md` rows 75 to 81.
+# 1. Introduction
 
-## Quick start
+Creative work rarely happens in one application.
 
-Requires Node 22+, [pnpm](https://pnpm.io) 10 and PostgreSQL 14+ (Docker or native; see
-[Database](#database)).
+An idea might begin as a sketch on a whiteboard, evolve into a structured design, become a presentation, and eventually involve illustrations, animations, or video-related assets. Moving between disconnected tools can interrupt the creative process and make it harder to organise projects and collaborate.
+
+**CollabSpace explores a different approach: bringing multiple creative workflows together under one platform.**
+
+CollabSpace is a full-stack, multi-editor creative workspace built around persistent projects, reusable templates, visual editing, and real-time collaboration.
+
+Rather than treating every activity as a variation of the same whiteboard, the application brings together dedicated creative experiences:
+
+- **Workspace:** Organise projects and connect related creative work.
+- **Design:** Create visual compositions, graphics, and presentations.
+- **Play:** Participate in collaborative drawing-and-guessing activities.
+- **Animate:** Build frame-based animations and export GIFs.
+- **Learn:** Explore guided drawing lessons.
+- **Draw & Paint:** Create visual compositions using canvas-based tools.
+- **Video:** Arrange visual media using a timeline-oriented workspace.
+
+These experiences share a common application foundation while supporting different project structures and interaction models.
+
+The objective is to make CollabSpace more than a collection of unrelated tools. It is designed as a connected environment in which different forms of creative work can coexist.
+
+# 2. The problem and the motivation
+
+Many creative applications are designed around one primary activity.
+
+A whiteboard application is excellent for brainstorming, but it is not necessarily suitable for creating a presentation. A design editor may support polished graphics but not collaborative drawing games. Animation and video workflows require different ways of organising visual content.
+
+This creates several challenges:
+
+1. **Fragmented workflows:** Different activities require different applications.
+2. **Disconnected projects:** Creative work becomes distributed across separate tools and files.
+3. **Limited continuity:** Moving from brainstorming to structured creative work often requires recreating content.
+4. **Collaboration overhead:** Sharing updates and maintaining a common working state can become difficult.
+5. **Starting from scratch:** Repeatedly creating similar project structures wastes time.
+
+CollabSpace approaches these challenges by combining multiple creative experiences within a single application.
+
+## Design goals
+
+The project is guided by five goals:
+
+| Goal | Approach |
+|---|---|
+| Unified creative environment | Bring multiple studios into one application |
+| Flexible project types | Use different editors for different creative activities |
+| Collaborative workflows | Synchronise shared document state in real time |
+| Reusable starting points | Provide a searchable template library |
+| Maintainable architecture | Separate frontend, backend, shared contracts, and collaboration logic |
+
+# 3. Platform overview
+
+CollabSpace is organised around a central workspace and a collection of creative studios.
+
+```text
+                         COLLABSPACE
+                              |
+                 +------------+------------+
+                 |                         |
+             WORKSPACE               CREATIVE STUDIOS
+                 |                         |
+       Project organisation      +----------+----------+
+                 |                |          |          |
+       Linked project cards      PLAY      ANIMATE     LEARN
+                 |                |          |          |
+       Project references        DRAW & PAINT          VIDEO
+                 |
+          Project editors
+                 |
+      +----------+-----------+
+      |          |           |
+   WHITEBOARD  DESIGN   PRESENTATION
+      |          |           |
+      +----------+-----------+
+                 |
+       Shared application
+          infrastructure
+                 |
+     +-----------+-----------+
+     |           |           |
+   Backend   Collaboration  Database
+     |           |           |
+  Express    Yjs + Socket   PostgreSQL
+              .IO
+```
+
+The diagram represents the conceptual platform structure, not a claim that every studio uses an identical document model.
+
+# 4. Creative studios
+
+One of the central ideas behind CollabSpace is that different creative activities should have dedicated environments.
+
+## 4.1 Play Studio
+
+**A collaborative drawing-and-guessing experience.**
+
+Play Studio introduces a more interactive and game-oriented side of the platform.
+
+Instead of only creating static visual content, participants can join temporary rooms and take part in drawing-and-guessing activities.
+
+### Capabilities
+
+- Create and join temporary rooms.
+- Draw using a shared drawing canvas.
+- Participate in drawing-and-guessing sessions.
+- Interact with other participants.
+- Experience a collaborative activity inside the CollabSpace environment.
+
+### Design purpose
+
+Play Studio explores how a creative platform can support social and interactive experiences in addition to traditional project editing.
+
+## 4.2 Animate Studio
+
+**A frame-based environment for creating animations.**
+
+Animate Studio provides a workflow for creating and previewing animations through individual frames.
+
+### Capabilities
+
+- Create and organise animation frames.
+- Preview frame sequences through playback.
+- Adjust frame timing.
+- Use onion-skinning to reference neighbouring frames.
+- Export animation sequences as GIF files.
+
+### Animation workflow
+
+1. Create an animation.
+2. Add and organise frames.
+3. Draw or modify the content of individual frames.
+4. Use onion-skinning to maintain visual continuity.
+5. Adjust timing.
+6. Preview the animation.
+7. Export the result as a GIF.
+
+### Engineering focus
+
+The animation implementation separates playback, frame timing, onion-skinning, and GIF export into dedicated functionality.
+
+This keeps animation behaviour distinct from the main visual editor.
+
+## 4.3 Learn Studio
+
+**A guided environment for practising drawing.**
+
+Learn Studio focuses on structured learning rather than unrestricted creative editing.
+
+### Capabilities
+
+- Explore guided drawing lessons.
+- Follow step-by-step visual instructions.
+- Practise drawing techniques.
+- Track lesson progress locally in the browser.
+
+### Design purpose
+
+The goal is to make the platform useful not only for people who already know how to create visual content, but also for people learning how to do so.
+
+Progress is currently browser-local rather than associated with a user account.
+
+## 4.4 Draw & Paint Studio
+
+**A visual creation environment built on the canvas editing foundation.**
+
+Draw & Paint provides an environment for creating and arranging visual compositions.
+
+### Capabilities
+
+- Work with canvas-based visual content.
+- Create and organise shapes and other visual elements.
+- Develop illustrations and compositions.
+- Use the platform's visual editing foundation.
+
+### Scope
+
+The current implementation is vector-oriented. It should not be confused with a professional raster painting application with advanced brush engines, raster layers, blending modes, or specialised painting tools.
+
+## 4.5 Video Studio
+
+**A timeline-oriented workspace for organising visual media.**
+
+Video Studio explores a different type of creative interaction: arranging visual assets over time.
+
+### Capabilities
+
+- Add images to a media library.
+- Add visual assets to a timeline.
+- Arrange timeline items.
+- Split timeline items.
+- Remove items.
+- Adjust clip durations.
+- Organise media within a project workspace.
+
+### Current scope
+
+The current implementation focuses on timeline organisation and media arrangement.
+
+Video rendering and MP4/WebM export are not currently implemented.
+
+# 5. Core platform capabilities
+
+Beyond the individual studios, CollabSpace contains shared functionality that connects the application.
+
+## 5.1 Workspace and project organisation
+
+The workspace acts as a central place for organising creative projects.
+
+### Capabilities
+
+- Create and organise workspace projects.
+- Add linked projects as workspace cards.
+- Move and arrange cards.
+- Open linked projects in their respective editors.
+- View read-only project previews.
+- Collaborate on shared workspace state.
+
+### Linked project architecture
+
+Workspace cards reference projects rather than embedding duplicate project documents.
+
+A project reference contains information such as:
+
+- Referenced project ID.
+- Position and dimensions.
+- Display title.
+- Project kind.
+
+This makes it possible to organise projects visually without creating a second copy of the underlying document.
+
+Linked previews are read-only. Opening the project takes the user to its actual editor.
+
+## 5.2 Template library
+
+Starting from a blank page is not always the most efficient way to create something.
+
+CollabSpace includes a large template catalogue intended to provide reusable starting points for different creative workflows.
+
+The V4 feature audit documents:
+
+<details>
+<summary><strong>Template catalogue statistics</strong></summary>
+
+- 1,437 documented templates.
+- 77 flagship templates.
+- Multiple template categories and project types.
+
+</details>
+
+### Template functionality
+
+- Browse the template library.
+- Search for templates.
+- Filter by category.
+- Identify flagship templates.
+- Preview template content.
+- Create independent projects from supported templates.
+
+### Template architecture
+
+The template system separates template data from the editor implementation.
+
+Its main responsibilities include:
+
+- Template definitions.
+- Schema validation.
+- Template registry.
+- Search and filtering.
+- Compatibility handling.
+- Project instantiation.
+
+This makes it possible to add reusable project structures without placing every template directly inside the editor's rendering logic.
+
+## 5.3 Whiteboard editor
+
+The whiteboard editor provides an infinite-canvas environment for brainstorming and visual planning.
+
+### Canvas navigation
+
+- Pan across the canvas.
+- Zoom in and out.
+- Zoom around the cursor.
+- Fit content to the available viewport.
+- Navigate using supported mouse and keyboard interactions.
+
+### Drawing and editing
+
+- Select objects.
+- Move objects.
+- Resize objects.
+- Create rectangles and ellipses.
+- Draw lines and arrows.
+- Use freehand drawing.
+- Add text.
+- Add sticky notes.
+- Duplicate and delete objects.
+- Arrange object order.
+
+### Editing workflow
+
+- Multi-selection.
+- Alignment.
+- Horizontal and vertical distribution.
+- Inspector-based editing.
+- Undo and redo.
+- Automatic persistence.
+
+## 5.4 Design editor
+
+The design editor supports bounded visual compositions rather than an unrestricted infinite canvas.
+
+It is intended for projects such as:
+
+- Posters.
+- Social media graphics.
+- Invitations.
+- Certificates.
+- Banners.
+- Other visual layouts.
+
+### Capabilities
+
+- Preset page sizes.
+- Custom page dimensions.
+- Text and shape elements.
+- Lines and arrows.
+- Image elements.
+- Gradient fills.
+- Object selection and arrangement.
+- Alignment and distribution.
+- Export functionality.
+
+## 5.5 Presentation editor
+
+Presentation projects are organised as ordered collections of slides.
+
+### Capabilities
+
+- Create multi-slide presentations.
+- Add slides.
+- Duplicate slides.
+- Reorder slides.
+- Delete slides.
+- Edit visual content.
+- Export presentation content.
+
+The presentation editor supports PDF export for the deck, as well as PNG, SVG, and JSON exports in the supported workflows.
+
+**Export note:** PDF pages are rasterised, so exported text is not selectable as ordinary PDF text. The current implementation also uses one background across the deck and does not include a presenter mode.
+
+## 5.6 Real-time collaboration
+
+Collaboration is a core part of the application architecture.
+
+CollabSpace uses Yjs and Socket.IO to support shared editing and participant awareness.
+
+### Collaboration capabilities
+
+- Shared document synchronisation.
+- Real-time changes across connected clients.
+- Live participant presence.
+- Participant indicators.
+- Remote cursors.
+- Remote selections.
+- Concurrent editing.
+- Per-client undo behaviour.
+- Reconnection handling.
+- Persistence of acknowledged changes.
+
+### Conceptual collaboration flow
+
+```text
+          CLIENT A                  CLIENT B
+              |                         |
+         Local Editor               Local Editor
+              |                         |
+          Yjs Document              Yjs Document
+              |                         |
+              +-----------+-------------+
+                          |
+                      Socket.IO
+                          |
+                  Collaboration Server
+                          |
+                    Shared Document
+                          |
+                    PostgreSQL
+```
+
+The client-side document model manages collaborative editing while the backend provides durable project storage.
+
+### Collaboration verification
+
+The V4 workspace was manually exercised across two browser sessions.
+
+The checks included:
+
+- Opening a shared workspace.
+- Observing participant presence.
+- Synchronising workspace card movement.
+- Reloading and checking persistence.
+- Opening a linked project.
+
+This is a manual verification of those workflows, not a claim that every possible concurrent-editing scenario has been exhaustively tested.
+
+# 6. Technology stack
+
+CollabSpace is built using a TypeScript-based monorepo architecture.
+
+| Technology | Responsibility |
+|---|---|
+| React 19 | Component-based user interface |
+| TypeScript | Static typing across the application |
+| Vite 8 | Frontend development and build tooling |
+| Node.js | Server runtime |
+| Express 5 | Backend HTTP API |
+| PostgreSQL | Persistent data storage |
+| Socket.IO | Real-time communication |
+| Yjs | Collaborative document model |
+| Zod | Runtime schema validation |
+| Vitest | Automated testing |
+| pnpm | Package management and workspace orchestration |
+
+## Why this stack?
+
+### React and TypeScript
+
+React supports reusable UI components, while TypeScript helps maintain consistent types across the application.
+
+### Vite
+
+Vite provides a fast development environment and production build pipeline.
+
+### Node.js and Express
+
+The backend exposes application APIs and coordinates access to persistent project data.
+
+### PostgreSQL
+
+PostgreSQL provides durable relational storage for projects and associated records.
+
+### Yjs
+
+Yjs provides the shared document model used for collaborative editing.
+
+### Socket.IO
+
+Socket.IO provides the communication layer for real-time collaboration and participant awareness.
+
+### Zod
+
+Zod provides runtime validation for shared data structures and API contracts.
+
+### Vitest
+
+Vitest supports testing across the frontend and shared packages.
+
+# 7. Architecture
+
+CollabSpace is structured as a monorepo so that application responsibilities can be separated while shared contracts remain consistent.
+
+## 7.1 High-level system architecture
+
+```text
++-------------------------------------------------------+
+|                    COLLABSPACE                         |
++-------------------------------------------------------+
+|                                                       |
+|                    FRONTEND                           |
+|                                                       |
+|   React 19 + TypeScript + Vite                        |
+|                                                       |
+|   +----------------+  +-----------------------------+ |
+|   | Workspace     |  | Creative Editors & Studios  | |
+|   +----------------+  +-----------------------------+ |
+|   | Project Cards |  | Whiteboard                  | |
+|   | Templates     |  | Design                      | |
+|   | Navigation    |  | Presentation                | |
+|   +----------------+  | Play / Animate / Learn     | |
+|                       | Draw & Paint / Video       | |
+|                       +-----------------------------+ |
+|                              |                        |
+|                    API / Collaboration Client        |
++------------------------------|------------------------+
+                               |
+              +----------------+----------------+
+              |                                 |
+        REST API                         Socket.IO
+              |                                 |
++-------------|---------------------------------|-------+
+|                         BACKEND                       |
+|                                                       |
+|                    Node.js + Express                  |
+|                                                       |
+|       Validation · Project Services · Persistence     |
+|                                                       |
++-----------------------------|-------------------------+
+                              |
+                         PostgreSQL
+                              |
+                    Durable Project Data
+
+        Shared types and collaboration packages
+        are reused across the relevant application layers.
+```
+
+## 7.2 Monorepo responsibilities
+
+### `apps/web`
+
+The frontend application.
+
+Responsibilities include:
+
+- User interface.
+- Workspace.
+- Project navigation.
+- Template discovery.
+- Creative editors.
+- Studio interfaces.
+- Canvas interactions.
+- API communication.
+- Collaboration client.
+
+### `apps/server`
+
+The backend application.
+
+Responsibilities include:
+
+- REST API.
+- Project operations.
+- PostgreSQL integration.
+- Database migrations.
+- Request validation.
+- Health and readiness endpoints.
+- Real-time server functionality.
+
+### `packages/shared`
+
+The shared application contracts.
+
+Responsibilities include:
+
+- Shared TypeScript types.
+- Zod schemas.
+- API contracts.
+- Project and document models.
+- Shared validation logic.
+
+### `packages/collaboration`
+
+The collaborative document foundation.
+
+Responsibilities include:
+
+- Yjs-backed document operations.
+- Shared document management.
+- Collaboration-related state operations.
+- Undo management.
+
+## 7.3 Data ownership
+
+The application separates persistent project content from temporary interface state.
+
+| State | Primary responsibility |
+|---|---|
+| Durable project data | PostgreSQL |
+| Collaborative document state | Yjs document |
+| Real-time transport | Socket.IO |
+| Selection and active editing | Local editor state |
+| Gesture previews | Editor interaction layer |
+| Viewport and camera | Canvas viewport layer |
+| API contracts | Shared package |
+| Validation | Zod schemas |
+
+This separation helps keep data ownership explicit and reduces the risk of multiple application layers independently controlling the same project state.
+
+## 7.4 Database migrations
+
+The database schema is maintained through versioned SQL migrations.
+
+Current migration files:
+
+```text
+apps/server/migrations/
+├── 0001_create_boards.sql
+├── 0002_document_kind.sql
+├── 0003_project_kinds.sql
+├── 0004_templates.sql
+└── 0005_workspace_kind.sql
+```
+
+The migration system records applied versions and checksums in `schema_migrations`.
+
+Migrations are applied in order, and already-applied migrations are not silently rerun.
+
+# 8. Repository structure
+
+```text
+collabspace/
+│
+├── apps/
+│   │
+│   ├── web/
+│   │   └── src/
+│   │       ├── editors/
+│   │       ├── templates/
+│   │       ├── components/
+│   │       ├── ...
+│   │
+│   └── server/
+│       ├── src/
+│       └── migrations/
+│
+├── packages/
+│   │
+│   ├── shared/
+│   │
+│   └── collaboration/
+│
+├── scripts/
+│
+├── docs/
+│
+├── .env.example
+├── .gitignore
+├── docker-compose.yml
+├── eslint.config.js
+├── package.json
+├── pnpm-lock.yaml
+├── pnpm-workspace.yaml
+├── tsconfig.base.json
+└── README.md
+```
+
+This is a high-level view of the monorepo; each application contains additional modules and implementation files.
+
+# 9. Getting started
+
+This section explains how to run the project locally.
+
+## 9.1 Prerequisites
+
+| Requirement | Version |
+|---|---|
+| Node.js | 22+ |
+| pnpm | 10+ |
+| PostgreSQL | 14+ |
+| Git | Recent version |
+| Docker | Recommended for local PostgreSQL |
+
+Check installed versions:
+
+```bash
+node --version
+pnpm --version
+git --version
+```
+
+## 9.2 Clone the repository
+
+To obtain the V4 project branch:
+
+```bash
+git clone --branch v4-local-2026-11-11 \
+  --single-branch \
+  https://github.com/hemasiri-15/collabspace.git
+
+cd collabspace
+```
+
+The repository may be private, so GitHub authentication is required for users without access.
+
+## 9.3 Install dependencies
 
 ```bash
 pnpm install
-cp .env.example .env     # optional: defaults already match the setup below
-docker compose up -d postgres      # or use a native PostgreSQL, see "Database"
-pnpm db:migrate          # create/upgrade the schema
-pnpm db:seed-templates   # add or refresh the built-in template library (idempotent, never deletes)
-pnpm dev                 # web on http://localhost:5173, API on http://127.0.0.1:4000
 ```
 
-Open <http://localhost:5173>, create a board (or "Add sample boards"), then:
+This installs dependencies across the pnpm workspace.
 
-- **Draw:** pick a tool (`R` rectangle, `O` ellipse, `L` line, `A` arrow, `P` pen, `T` text,
-  `S` sticky) and drag or click. Hold `Shift` for squares and 15° lines, `Alt` to draw from the centre.
-- **Select and edit:** `V` select; drag handles to resize; double-click text or notes to edit
-  (`Ctrl/⌘+Enter` or click away to finish, `Esc` to cancel); `Del` deletes; `Ctrl/⌘+Z` undoes.
-- **Pan:** hand tool (`H`) drag, `Space` + drag, two-finger scroll, or middle mouse
-- **Zoom:** `Ctrl/⌘` + scroll, trackpad pinch, `+` / `-`; `0` resets, `1` fits the board
-- **Rename:** click the board title in the top bar. **Export:** the Export menu.
-- **Help:** `?` lists every shortcut
+## 9.4 Configure the environment
 
-Changes save automatically about 0.8 s after you stop editing. The pill next to the title shows
-what is true: _Unsaved changes_, _Saving…_, _Saved_, or _Not saved · retrying_ when the server
-cannot be reached (your edits stay in the page and are retried; closing the tab warns you).
-
-## Database
-
-### Option A: Docker
+Create a local environment file:
 
 ```bash
-docker compose up -d postgres     # named volume `collabspace-pgdata`, health-checked, 127.0.0.1 only
+cp .env.example .env
+```
+
+The example file provides development defaults. Update the database connection if your local PostgreSQL configuration differs.
+
+## 9.5 Start PostgreSQL
+
+Using Docker Compose:
+
+```bash
+docker compose up -d postgres
+```
+
+Alternatively, use a locally installed PostgreSQL server.
+
+## 9.6 Apply migrations
+
+```bash
 pnpm db:migrate
 ```
 
-### Option B: native PostgreSQL (e.g. Ubuntu on WSL)
+This creates or upgrades the required database schema.
+
+## 9.7 Seed templates
 
 ```bash
-sudo apt install postgresql
-sudo service postgresql start
-sudo -u postgres psql -c "CREATE ROLE collabspace LOGIN PASSWORD 'collabspace' CREATEDB"
-sudo -u postgres psql -c "CREATE DATABASE collabspace OWNER collabspace"
-pnpm db:migrate
+pnpm db:seed-templates
 ```
 
-`DATABASE_URL` (see `.env.example`) selects the database. `CREATEDB` is needed only by the test
-suite, which creates and drops throw-away `collabspace_test_*` databases and never touches yours.
+This adds or refreshes the built-in template library. The operation is designed to be idempotent.
 
-### Migrations
-
-- SQL files in `apps/server/migrations/NNNN_name.sql`, applied in order by `pnpm db:migrate`.
-- Applied versions and file checksums are recorded in `schema_migrations`. Each migration runs in
-  its own transaction with its bookkeeping row; a failure rolls back and stops with the file name.
-- Running it again is a no-op. Editing an already-applied file is an error: add a new migration.
-- Concurrent runners are serialised with an advisory lock.
-- The server never migrates on start. If the schema is behind, `/readyz` reports it and the API
-  answers `503 database_not_migrated`.
-
-### Development reset (destructive)
+## 9.8 Start the development environment
 
 ```bash
-pnpm db:reset      # asks you to type the database name, then drops CollabSpace tables and re-migrates
+pnpm dev
 ```
 
-It refuses to run against non-local hosts or with `NODE_ENV=production`, and only drops this
-application's tables. **It permanently deletes all boards.**
+Open the application:
 
-## REST API (`/api/v1`)
+| Component | URL |
+|---|---|
+| Frontend | http://localhost:5173 |
+| Backend | http://127.0.0.1:4000 |
 
-| Method and path               | Purpose                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------ |
-| `POST /boards`                | Create (optional `title`, optional initial `document`). `201` + summary  |
-| `GET /boards?limit=&cursor=`  | Summaries newest-first, keyset pagination, never includes content        |
-| `GET /boards/:id`             | Summary + document `{ format: "yjs-v1", state: <base64> }`               |
-| `PATCH /boards/:id`           | Rename. Only `title` is accepted; unknown fields are rejected            |
-| `PUT /boards/:id/document`    | Save `{ baseRevision, document }`. `409` with `currentRevision` if stale |
-| `DELETE /boards/:id`          | Delete (`204`); the document row cascades                                |
-| `GET /healthz`, `GET /readyz` | Liveness; readiness (database reachable **and** schema current)          |
+The Vite development server provides the frontend, while the backend handles API and collaboration functionality.
 
-Errors are always `{ "error": { "code", "message", "details?" } }` with no SQL, stack traces or
-credentials. Requests are validated with the zod schemas in `packages/shared/src/api.ts`; SQL is
-parameterised; documents are capped at 4 MiB and 20,000 objects. See
-[docs/architecture.md](docs/architecture.md#persistence-stage-3) for the document format,
-document format and concurrency model (live collaboration: [Stage 4](docs/architecture.md#realtime-collaboration-stage-4)).
+# 10. Environment configuration
 
-**Project kinds.** Every board has a `kind` (only `whiteboard` today) and a content schema
-version, so presentations and multi-page designs can be added later as separate document models
-rather than squeezed onto one canvas. See
-[docs/architecture.md](docs/architecture.md#project-kinds-and-future-formats). Templates, asset
-library, comments, slides and thumbnails are **not implemented**.
+The project includes `.env.example` with development configuration.
 
-## Commands
+| Variable | Description |
+|---|---|
+| `NODE_ENV` | Application environment |
+| `PORT` | Backend port |
+| `HOST` | Backend bind address |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `DB_POOL_MAX` | Database connection pool limit |
+| `ALLOWED_ORIGINS` | Allowed browser origins |
+| `AI_PROVIDER` | Optional AI provider selection |
+| `OPENAI_API_KEY` | Optional OpenAI credential |
+| Gemini configuration | Optional alternative AI provider settings |
+
+Example development database URL:
+
+```env
+DATABASE_URL=postgres://collabspace:collabspace@localhost:5432/collabspace
+```
+
+**Security notes**
+
+- Keep `.env` private.
+- Never commit API keys or database passwords.
+- Do not expose an unauthenticated development server publicly.
+- Use appropriate production credentials and access controls before deployment.
+
+# 11. Running tests
+
+CollabSpace uses Vitest for automated testing.
+
+## Build
 
 ```bash
-pnpm check          # typecheck + lint + all tests (needs PostgreSQL for the server tests)
-pnpm test           # unit/integration tests in every package
+pnpm build
+```
+
+## Type checking
+
+```bash
 pnpm typecheck
+```
+
+## Linting
+
+```bash
 pnpm lint
-pnpm format         # prettier --write
-pnpm build          # production build of the web app
-pnpm db:migrate     # apply pending migrations
-pnpm db:reset       # DESTRUCTIVE local reset, asks first
 ```
 
-## Repository layout
+## Web application tests
 
-```
-apps/web                 React + Vite client (canvas engine, editor controller, API client, realtime client, UI)
-apps/server              Express API: boards REST, PostgreSQL repository, migrations, health checks
-apps/server/migrations   Versioned SQL migrations
-packages/shared          Zod schemas and types: board objects and the REST contract
-packages/collaboration   BoardDoc: the Yjs-backed shared document and undo manager
-docs/                    Architecture and decisions
-docker-compose.yml       Local PostgreSQL for development
+For a more predictable run in resource-constrained environments:
+
+```bash
+pnpm --filter @collabspace/web exec vitest run \
+  --maxWorkers=2 \
+  --testTimeout=15000
 ```
 
-## How state is owned
+## Verified test results
 
-Every category of state has exactly one owner. Details and rationale are in
-[docs/architecture.md](docs/architecture.md).
+The following results were recorded in the V4 working copy:
 
-| State                                                | Owner                                                      |
-| ---------------------------------------------------- | ---------------------------------------------------------- |
-| Durable board content and metadata                   | PostgreSQL (`boards`, `board_documents`), via the REST API |
-| Board objects while editing                          | `BoardDoc` / Yjs document, the only writer in the browser  |
-| Connection and save status, presence                 | `CollabClient` (the only code that writes the doc back)    |
-| Selection and the object being text-edited           | `EditorSession` (local, ephemeral)                         |
-| Gesture previews (drag, resize, new shape)           | `EditorController` (nothing is written until pointer-up)   |
-| Camera (pan/zoom), pointer gestures, animation frame | `ViewportStore` and refs, outside React                    |
-| Active tool, dialogs                                 | Redux Toolkit                                              |
-| Theme                                                | React Context                                              |
-| Cursors, presence (later)                            | Ephemeral awareness, never persisted                       |
+| Package | Passing tests |
+|---|---:|
+| Shared | 108 |
+| Collaboration | 126 |
+| Server | 340 |
+| Web | 763 |
+| **Total** | **1,337** |
 
-Board content is deliberately **not** in Redux, Context or local storage: the server copy is the
-durable one, the `BoardDoc` is its in-memory working copy.
+The complete web suite passed with two workers and a 15-second test timeout.
 
-## Stage 5 (partial): dashboard, templates, alignment
+The default unrestricted web test run experienced some resource-related timeouts, so the bounded-worker command is the documented verification command.
 
-Done: dashboard redesign, `GET /api/v1/boards?q=` title search, template catalogue
-(`apps/web/src/templates/`), align/distribute, spacing/type/focus design tokens.
-**Not done, deliberately:** multi-page documents (design in
-[docs/multipage-design.md](docs/multipage-design.md)), snapping, favourites/folders (no data model
-yet), a left asset panel, and any AI feature (boundary in [docs/ai-boundary.md](docs/ai-boundary.md);
-nothing is connected and no AI UI is shown). Template previews are the real renderer drawing the real content.
+The following project checks also passed:
 
-## Stage 6: editing workflow
+- Production build.
+- TypeScript type checking.
+- Linting.
 
-Added on top of Stage 5: numeric **X / Y / W / H** fields and **corner radius** in the inspector
-(values are clamped to schema limits; Enter commits, Esc reverts), a **Layers** panel (select
-objects, shift-click for multi-select, always in sync with the document), and **PNG export** drawn
-by the editor's own renderer (SVG and JSON remain). Empty boards and oversized boards produce a
-visible error instead of a file. Not done: text styling beyond size/colour (needs schema fields),
-snapping, one-step layer reordering, a left assets/templates panel, multi-page documents.
-See `docs/decisions.md` 41-43.
+These figures describe the recorded verification run, not a guarantee that every environment will produce identical results.
 
-## Stage 7: Creative Home and template engine
+# 12. Engineering decisions and challenges
 
-The dashboard is now a **Creative Home**: a "What do you want to create?" field that searches the
-template library (name, tags, category; Enter to search, Clear to reset; it is search, **not AI**),
-ten category tiles each labelled **Available / Preview only / Coming later** from what the library
-really contains, a template browser (category, "Ready to create", favourites, clear filters), a
-**preview dialog**, and the real recent projects below.
+Several architectural decisions were important to the development of CollabSpace.
 
-- **Templates are validated data**, not code: `packages/shared/src/templates.ts` (schema v1, zod),
-  `apps/web/src/templates/library/*` (original templates), `registry.ts` (deep-frozen),
-  `search.ts`, `compat.ts`, `instantiate.ts`. See `docs/architecture.md`.
-- Which templates can be created depends on the project types below. Preview-only templates state
-  plainly that they cannot be created yet.
-- **Favourites** are stored in this browser's `localStorage` (`collabspace.favoriteTemplates`). There
-  are no accounts, so they do not follow you between browsers or devices.
-- Creating a project is guarded against double clicks, navigates only after the server confirmed the
-  save, and shows failures instead of pretending.
-- **AI**: only a validated contract exists (`packages/shared/src/creative.ts`,
-  `docs/ai-boundary.md`). No endpoint, provider, key or AI UI.
+## 12.1 Multiple editors instead of one universal editor
 
-## Stage 7b: project types and editors
+A whiteboard, presentation, design, animation, and timeline-based workspace have different data and interaction requirements.
 
-CollabSpace is a multi-editor product, not a whiteboard with decorations. Every project has a
-**kind** (`whiteboard`, `design`, `presentation`), stored in `boards.kind` and routed through an
-editor registry (`apps/web/src/editors/registry.ts`).
+Using a single generic editor for every activity would make the application difficult to extend.
 
-| Kind         | Editor                                                                       | What it is                                                | Exports                                                    |
-| ------------ | ---------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------- |
-| whiteboard   | infinite canvas (unchanged)                                                  | brainstorming, diagrams, notes                            | PNG, SVG, JSON                                             |
-| design       | single bounded page with real pixel size                                     | posters, social posts, invitations, certificates, banners | PNG (1x, 2x), SVG, JSON                                    |
-| presentation | ordered 16:9 slides (1920x1080), strip to add / duplicate / reorder / delete | decks                                                     | PDF (all slides), PNG and SVG (current slide), JSON (deck) |
+CollabSpace instead uses distinct project types and editing experiences while reusing shared infrastructure where appropriate.
 
-- All three share one Yjs document format and one canvas engine. The structure each kind requires
-  (a design needs a valid `page`; a presentation needs a slide size and at least one slide whose ids
-  objects refer to) is validated by `validateDocumentModel` on create, on REST save/merge, on room
-  load and on open. A damaged project is refused with a reason, never guessed at.
-- Legacy projects are whiteboards and open unchanged. Migration `0003_project_kinds.sql` only widens
-  a CHECK constraint (additive; no data is rewritten).
-- Design size presets: Instagram post/story, A3 poster, A4 flyer, invitation, certificate, 16:9,
-  banner, plus custom 64-8000 px. Changing a page size never moves or scales content.
-- Remaining preview-only or unavailable: Documents, Websites, Image concepts, Social carousel,
-  Photo collage (preview only); Video (coming later). The PDF contains raster pages (text is not
-  selectable). A deck has one background for all slides. There is no presenter mode.
+## 12.2 Collaborative state and persistent storage
 
-## Stage 8: AI Copilot (off by default)
+Real-time collaboration introduces a distinction between the current working state and the durable saved state.
 
-"Create with AI" on the dashboard drafts a project from a description (always previewed, created only on
-accept); the editor's AI assistant offers writing tools and layout suggestions as apply/discard proposals
-(one undo step). To try it locally set `AI_PROVIDER=openai` and `OPENAI_API_KEY` in your own `.env`
-(see `.env.example`), restart the server and check `GET /api/v1/ai/status`. There is no authentication, so
-do not expose a keyed server publicly. Details, limits and what is unverified: `docs/ai-boundary.md`.
+Yjs manages collaborative document state, Socket.IO handles communication, and PostgreSQL provides persistence.
 
-## Real-time collaboration (Stage 4)
+This separation allows the editing experience to remain responsive without making the frontend the permanent owner of project data.
 
-Start everything as usual (`pnpm dev`, which runs the web app on 5173 and the API + realtime
-server on 4000; the Vite dev server proxies `/socket.io`). Then:
+## 12.3 Template data and editor logic
 
-1. Open `http://localhost:5173`, create a board, click **Share → Copy link**.
-2. Open that link in a second browser window (a private window gives you a second "person").
-3. Draw in one window; it appears in the other. Move the mouse to see the other cursor.
+Templates are handled as reusable, validated project data.
 
-Production-style: `pnpm build`, run the server (`pnpm --filter @collabspace/server start`) and serve
-`apps/web/dist` behind a reverse proxy that forwards `/api` and `/socket.io` (with WebSocket
-upgrade) to the server. Set `ALLOWED_ORIGINS` to the exact browser origin(s).
+This avoids coupling every template to a separate hard-coded editor implementation.
 
-### Manual acceptance test (two browsers)
+## 12.4 Linked projects instead of duplicated documents
 
-| #   | Step                                                            | Expected                                                           |
-| --- | --------------------------------------------------------------- | ------------------------------------------------------------------ |
-| 1   | A creates a board, copies the share link, B opens it            | Both show 2 participants, distinct avatar colours                  |
-| 2   | A draws a rectangle                                             | B sees it within a moment; A's pill goes Saving… → Saved           |
-| 3   | A and B draw at the same time                                   | Both end with all objects, identical on both screens               |
-| 4   | A moves / resizes / edits text / deletes                        | Each change appears on B                                           |
-| 5   | A presses Undo                                                  | Only A's last change reverts, on both screens                      |
-| 6   | Move the mouse in A                                             | B shows A's named cursor; selecting an object shows A's outline    |
-| 7   | B goes offline (DevTools → Network → Offline) and keeps drawing | B shows "Reconnecting · edits waiting", never "Saved"              |
-| 8   | B comes back online                                             | B's edits appear for A; B ends at Saved                            |
-| 9   | Reload B                                                        | Board is restored from PostgreSQL                                  |
-| 10  | Stop and restart the server                                     | Both show Reconnecting, then recover; nothing acknowledged is lost |
-| 11  | A second board open in a third window                           | Edits in the first board never appear in it                        |
-| 12  | Close A's tab                                                   | B's participant count drops and A's cursor disappears              |
+Workspace cards reference existing projects.
 
-Not covered by this checklist (known gaps): closing B's tab while still offline loses B's offline
-edits; there is no authentication, so step 1 works for anyone with the URL; only Chromium has been
-exercised.
+This avoids maintaining independent copies of project content inside the workspace and makes it possible to open the actual underlying project.
 
-### Performance notes
+## 12.5 Optional AI functionality
 
-No throughput or latency figures are published. What the design does to stay cheap: cursor events
-are throttled (50 ms) and volatile (dropped, never queued); selection is debounced (80 ms);
-remote cursors are DOM elements, so cursor traffic never redraws the canvas; document updates are
-incremental Yjs deltas, not full documents; database writes are debounced and single-flight. To
-measure it yourself, count `board:update` bytes in the browser's WebSocket inspector while
-drawing. A reproducible benchmark is planned for a later stage.
+AI functionality is designed to be optional rather than a requirement for the core application.
 
-## Roadmap
+The intended proposal-based workflow gives users the opportunity to review changes before applying them.
 
-1. ~~Stage 1~~ — scaffold, tooling, canvas viewer, health checks (done)
-2. ~~Stage 2~~ — selection, drawing tools, move/resize, text editing, undo/redo, export (done)
-3. ~~Stage 3~~ — PostgreSQL, migrations, REST API, autosave, dashboard on real data (done)
-4. ~~Stage 4~~ — Socket.IO rooms, Yjs sync, presence, reconnection, live persistence (done; accounts not included)
-5. Stage 5 — accounts/auth, incremental persistence, snapshots, durable offline storage
-6. Stage 6 — roles and permissions, Collaboration Inspector
-7. Stage 7 — integration + Playwright multi-user tests, reproducible benchmarks
-8. Stage 8 — Architecture Studio, version history UI, brainstorming features
-9. Stage 9 — Docker image, CI, deployment, public demo
+# 13. Current limitations
 
-No performance numbers are published yet. They will be added only from the reproducible
-benchmark in Stage 7, with hardware and conditions recorded.
+CollabSpace is an evolving project. The following limitations should be considered when evaluating the current V4 implementation.
+
+| Area | Current state |
+|---|---|
+| User authentication | No complete account and identity system |
+| Access permissions | No production-grade user-level permissions |
+| Shared links | Access is not protected by a complete identity-based permission model |
+| Workspace previews | Read-only previews of linked projects |
+| Offline editing | Unconfirmed changes can be lost if the tab is closed or reloaded |
+| Play Studio | Temporary rooms rather than persistent user accounts |
+| Learn Studio | Progress stored locally in the browser |
+| Draw & Paint | Vector-oriented rather than a full raster painting engine |
+| Video Studio | Timeline organisation without video rendering or MP4/WebM export |
+| AI integration | Live provider-backed operation has not been independently verified |
+| Production deployment | Authentication, operational hardening, and multi-instance scaling remain future work |
+
+CollabSpace should be treated as a development project and run in a trusted environment. It is not currently intended as a production service for sensitive user data.
+
+# 14. Future development
+
+The current implementation provides a foundation for several possible extensions.
+
+Potential future directions include:
+
+### Platform and collaboration
+- User registration and authentication.
+- Project-level access control.
+- Workspace membership and roles.
+- Durable offline editing.
+- Version history and snapshots.
+- Improved collaboration management.
+
+### Creative tools
+- More advanced vector editing.
+- Expanded drawing and painting tools.
+- Additional animation capabilities.
+- Video rendering and export.
+- More reusable creative templates.
+
+### Infrastructure
+- Production deployment.
+- Multi-instance collaboration support.
+- More extensive browser automation.
+- Reproducible performance benchmarks.
+- Improved monitoring and operational tooling.
+
+These items are future development directions and are not represented as completed features.
+
+# 15. Project verification
+
+The V4 implementation has been checked through:
+
+- Monorepo production build.
+- TypeScript type checking.
+- ESLint validation.
+- Shared-package automated tests.
+- Collaboration-package automated tests.
+- Server automated tests.
+- Web application automated tests.
+- Manual two-browser workspace collaboration checks.
+
+See the testing section for the recorded results and the exact web test command.
+
+# 16. Author
+
+**Hema Siri Guduru**
+
+B.Tech Computer Science and Engineering
+Mahindra University, Hyderabad
+
+GitHub: [@hemasiri-15](https://github.com/hemasiri-15)
+
+Project: [CollabSpace](https://github.com/hemasiri-15/collabspace)
+
+---
+
+<p align="center">
+  <strong>CollabSpace</strong>
+  <br/>
+  Think together. Create together.
+  <br/><br/>
+  Built with React, TypeScript, Node.js, PostgreSQL, Yjs, and Socket.IO.
+</p>
